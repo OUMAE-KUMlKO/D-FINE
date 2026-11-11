@@ -1,0 +1,25 @@
+__include__:
+  - /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/archive_eval.yml
+
+epochs: 80
+seed: 0
+controlled_seed: 0
+use_wandb: false
+find_unused_parameters: true
+resume: null
+tuning: null
+HGNetv2:
+  pretrained: true
+  local_model_dir: /home/zzy/projects/occ_study/D-FINE_mine/D-FINE/weight/hgnetv2/
+scaler:
+  init_scale: 1024
+# Retain the archived 80-epoch optimizer, 500-step warmup, EMA and stage rules.
+# All non-backbone parameters, including the new frontend, use base LR 2.5e-4.
+train_dataloader:
+  total_batch_size: 32
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/annotations/train.json
+val_dataloader:
+  total_batch_size: 32
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/annotations/val.json

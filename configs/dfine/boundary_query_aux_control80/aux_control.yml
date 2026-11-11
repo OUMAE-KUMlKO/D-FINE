@@ -1,0 +1,4 @@
+__include__: ['../boundary_query_selection80/selection_only.yml']
+
+DFINEBoundaryQuery:
+  query_force_original_selection: true

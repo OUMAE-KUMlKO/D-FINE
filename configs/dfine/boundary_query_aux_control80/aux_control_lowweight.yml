@@ -1,0 +1,6 @@
+__include__: ['aux_control.yml']
+
+BoundaryQueryCriterion:
+  exists_weight: 0.1
+  representative_weight: 0.1
+  relation_weight: 0.025

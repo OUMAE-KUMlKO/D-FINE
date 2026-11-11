@@ -785,7 +785,8 @@ class DFINETransformer(nn.Module):
         return anchors, valid_mask
 
     def _get_decoder_input(
-        self, memory: torch.Tensor, spatial_shapes, denoising_logits=None, denoising_bbox_unact=None
+        self, memory: torch.Tensor, spatial_shapes, denoising_logits=None, denoising_bbox_unact=None,
+        query_initializer=None,
     ):
         # prepare input for decoder
         if self.training or self.eval_spatial_size is None:
@@ -804,6 +805,19 @@ class DFINETransformer(nn.Module):
         enc_outputs_logits: torch.Tensor = self.enc_score_head(output_memory)
 
         enc_topk_bboxes_list, enc_topk_logits_list = [], []
+        if query_initializer is not None:
+            initialized = query_initializer(
+                output_memory, enc_outputs_logits, anchors, self.enc_bbox_head, spatial_shapes
+            )
+            content, enc_topk_bbox_unact = initialized["content"], initialized["boxes_unact"]
+            if self.training:
+                enc_topk_bboxes_list.append(initialized["enc_boxes"])
+                enc_topk_logits_list.append(initialized["enc_logits"])
+            if denoising_bbox_unact is not None:
+                enc_topk_bbox_unact = torch.concat([denoising_bbox_unact, enc_topk_bbox_unact], dim=1)
+                content = torch.concat([denoising_logits, content], dim=1)
+            return content, enc_topk_bbox_unact, enc_topk_bboxes_list, enc_topk_logits_list
+
         enc_topk_memory, enc_topk_logits, enc_topk_anchors = self._select_topk(
             output_memory, enc_outputs_logits, anchors, self.num_queries
         )
@@ -871,7 +885,7 @@ class DFINETransformer(nn.Module):
     def forward(
         self, feats, targets=None, return_query=False, return_distribution=False,
         query_refiner=None, distribution_refiner=None,
-        query_refiner_trainable=False,
+        query_refiner_trainable=False, query_initializer=None,
     ):
         if query_refiner is not None and distribution_refiner is not None:
             raise ValueError("query_refiner and distribution_refiner cannot be used together")
@@ -902,7 +916,10 @@ class DFINETransformer(nn.Module):
             denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = None, None, None, None
 
         init_ref_contents, init_ref_points_unact, enc_topk_bboxes_list, enc_topk_logits_list = (
-            self._get_decoder_input(memory, spatial_shapes, denoising_logits, denoising_bbox_unact)
+            self._get_decoder_input(
+                memory, spatial_shapes, denoising_logits, denoising_bbox_unact,
+                query_initializer=query_initializer,
+            )
         )
 
         # decoder

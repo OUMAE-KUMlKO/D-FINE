@@ -1,0 +1,28 @@
+__include__: [common.yml]
+model: DFINEBoundaryQuery
+criterion: BoundaryQueryCriterion
+DFINEBoundaryQuery:
+  backbone: HGNetv2
+  encoder: HybridEncoder
+  decoder: DFINETransformer
+  feature_level: 0
+  hidden_dim: 64
+  num_points: 5
+  normal_points: 7
+  kernel_size: 3
+  normal_kernel_size: 3
+  offset_pixels: 8.0
+  use_log_prior: false
+  query_fusion: channel_gate
+  query_chunk_size: 32
+  checkpoint_strips: true
+  query_pool_size: 1200
+  query_evidence_dim: 32
+  query_along: 3
+  query_normal: 3
+  query_neighbors: 8
+BoundaryQueryCriterion:
+  base_criterion: DFINECriterion
+  exists_weight: 1.0
+  representative_weight: 1.0
+  relation_weight: 0.25

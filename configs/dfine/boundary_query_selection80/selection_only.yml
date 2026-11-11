@@ -1,0 +1,4 @@
+__include__: ['../boundary_query_scratch80/boundary_query.yml']
+
+DFINEBoundaryQuery:
+  query_selection_only: true

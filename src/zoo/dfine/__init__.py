@@ -20,3 +20,5 @@ from .probability_refinement import DFINEProbabilityRefiner
 from .probability_refinement_criterion import ProbabilityRefinementCriterion
 from .all_layer_strip import DFINEAllLayerStrip, DFINEAllLayerStripRefiner
 from .sparse_strip_query_refinement import DFINESparseStripQuery
+from .boundary_query import DFINEBoundaryQuery
+from .boundary_query_criterion import BoundaryQueryCriterion

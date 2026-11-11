@@ -1,0 +1,34 @@
+__include__:
+  - /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/archive_eval.yml
+
+epochs: 24
+seed: 0
+controlled_seed: 0
+use_wandb: false
+find_unused_parameters: true
+clip_max_norm: 0.1
+ema:
+  decay: 0.999
+  warmups: 0
+optimizer:
+  lr: 0.000025
+  params:
+    - params: '^backbone\.'
+      lr: 0.00001
+    - params: '^frontend\.'
+      lr: 0.001
+# The dedicated entry constructs fixed-rate parameter groups, with norm decay=0.
+# It does not construct the inherited scheduler or use the original staged solver.
+train_dataloader:
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/annotations/train.json
+    transforms:
+      policy:
+        epoch: 22
+  collate_fn:
+    stop_epoch: 22
+  total_batch_size: 32
+val_dataloader:
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_g5_ddf_off_seed0_ap28.5186/annotations/val.json
+  total_batch_size: 32
