@@ -22,3 +22,4 @@ from .all_layer_strip import DFINEAllLayerStrip, DFINEAllLayerStripRefiner
 from .sparse_strip_query_refinement import DFINESparseStripQuery
 from .boundary_query import DFINEBoundaryQuery
 from .boundary_query_criterion import BoundaryQueryCriterion
+from .boundary_score import DFINEBoundaryScore

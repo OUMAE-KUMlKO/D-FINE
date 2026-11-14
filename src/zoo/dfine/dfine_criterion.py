@@ -253,6 +253,30 @@ class DFINECriterion(nn.Module):
         tgt_idx = torch.cat([tgt for (_, tgt) in indices])
         return batch_idx, tgt_idx
 
+    @staticmethod
+    def _map_encoder_indices(indices, selected_indices, num_candidates, decoder_shape):
+        """Map full-pool matches to selected decoder slots, omitting unselected matches."""
+        if (not isinstance(selected_indices, torch.Tensor)
+                or selected_indices.dtype != torch.long
+                or tuple(selected_indices.shape) != tuple(decoder_shape)
+                or len(indices) != decoder_shape[0]):
+            raise ValueError("enc_meta.selected_indices must be Long[B, decoder_queries]")
+        # Hungarian indices are normally on CPU, even when predictions are on CUDA.
+        selected = selected_indices.detach().to(device=indices[0][0].device)
+        if bool(((selected < 0) | (selected >= num_candidates)).any()):
+            raise ValueError("enc_meta.selected_indices must index the encoder candidate pool")
+        ordered = selected.sort(dim=1).values
+        if bool((ordered[:, 1:] == ordered[:, :-1]).any()):
+            raise ValueError("enc_meta.selected_indices must contain unique indices per image")
+        inverse = selected.new_full((len(indices), num_candidates), -1)
+        inverse.scatter_(1, selected, torch.arange(decoder_shape[1], device=selected.device)[None].expand_as(selected))
+        mapped = []
+        for row, (source, target) in enumerate(indices):
+            slots = inverse[row, source]
+            keep = slots >= 0
+            mapped.append((slots[keep], target[keep]))
+        return mapped
+
     def _get_go_indices(self, indices, indices_aux_list):
         """Get a matching union set across all decoder layers."""
         results = []
@@ -300,6 +324,7 @@ class DFINECriterion(nn.Module):
         """
         self.last_ddf_stats = {}
         outputs_without_aux = {k: v for k, v in outputs.items() if "aux" not in k}
+        selected_indices = outputs.get("enc_meta", {}).get("selected_indices")
 
         # Retrieve the matching between the outputs of the last layer and the targets
         indices = self.matcher(outputs_without_aux, targets)["indices"]
@@ -315,7 +340,9 @@ class DFINECriterion(nn.Module):
             for i, aux_outputs in enumerate(outputs["enc_aux_outputs"]):
                 indices_enc = self.matcher(aux_outputs, targets)["indices"]
                 cached_indices_enc.append(indices_enc)
-                indices_aux_list.append(indices_enc)
+                indices_aux_list.append(indices_enc if selected_indices is None else
+                    self._map_encoder_indices(indices_enc, selected_indices,
+                        aux_outputs["pred_logits"].shape[1], outputs["pred_logits"].shape[:2]))
             indices_go = self._get_go_indices(indices, indices_aux_list)
 
             num_boxes_go = sum(len(x[0]) for x in indices_go)
@@ -393,8 +420,9 @@ class DFINECriterion(nn.Module):
 
             for i, aux_outputs in enumerate(outputs["enc_aux_outputs"]):
                 for loss in self.losses:
-                    indices_in = indices_go if loss == "boxes" else cached_indices_enc[i]
-                    num_boxes_in = num_boxes_go if loss == "boxes" else num_boxes
+                    use_decoder_union = loss == "boxes" and selected_indices is None
+                    indices_in = indices_go if use_decoder_union else cached_indices_enc[i]
+                    num_boxes_in = num_boxes_go if use_decoder_union else num_boxes
                     meta = self.get_loss_meta_info(loss, aux_outputs, enc_targets, indices_in)
                     l_dict = self.get_loss(
                         loss, aux_outputs, enc_targets, indices_in, num_boxes_in, **meta

@@ -31,6 +31,14 @@ def _core():
     return core
 
 
+def _set_core():
+    try:
+        from .analysis import g5_set_coverage as core
+    except ImportError:
+        from analysis import g5_set_coverage as core
+    return core
+
+
 def _relation_class():
     try:
         from .analysis.g5_relation_probe import RelationProbeHead
@@ -40,9 +48,14 @@ def _relation_class():
 
 
 class CoverageCache(torch.utils.data.Dataset):
-    def __init__(self, root, labels_root, image_ids, coverage_labels_root=None):
+    def __init__(self, root, labels_root, image_ids, coverage_labels_root=None, coverage_target="owner"):
         self.root, self.labels_root, self.image_ids = Path(root), Path(labels_root), image_ids
         self.coverage_labels_root = Path(coverage_labels_root) if coverage_labels_root is not None else None
+        if coverage_target not in ("owner", "nearest_utility", "union_utility"):
+            raise ValueError(f"Unknown coverage target: {coverage_target}")
+        if coverage_target != "owner" and coverage_labels_root is None:
+            raise ValueError("Set utility targets require coverage-labels-root ignore sidecars")
+        self.coverage_target = coverage_target
 
     def __len__(self):
         return len(self.image_ids)
@@ -54,6 +67,11 @@ class CoverageCache(torch.utils.data.Dataset):
             gt = torch.from_numpy(data["gt_boxes"].copy()).float()
         owner = _core().coverage_owner(result["boxes"].float(), gt, threshold=.5)
         result["coverage_owner"] = owner
+        if self.coverage_target != "owner":
+            core = _set_core()
+            result["union_utility"] = core.coverage_utility(result["boxes"].float(), gt, definition="union")
+            result["coverage_utility"] = (result["union_utility"] if self.coverage_target == "union_utility"
+                else core.coverage_utility(result["boxes"].float(), gt, definition="nearest"))
         if self.coverage_labels_root is None:
             with np.load(self.labels_root / f"{image_id}.npz", allow_pickle=False) as data:
                 relation_owner = torch.from_numpy(data["relation_owner"].copy()).long()
@@ -67,16 +85,30 @@ class CoverageCache(torch.utils.data.Dataset):
         return result
 
 
+def coverage_collate(samples):
+    """Pad only variable GT axes; padded utility columns have zero contribution."""
+    if "coverage_utility" not in samples[0]:
+        return torch.utils.data.default_collate(samples)
+    utility_keys = ("coverage_utility", "union_utility")
+    count = max(sample["coverage_utility"].shape[-1] for sample in samples)
+    batch = torch.utils.data.default_collate([
+        {key: value for key, value in sample.items() if key not in utility_keys} for sample in samples])
+    for key in utility_keys:
+        batch[key] = torch.stack([F.pad(sample[key], (0, count - sample[key].shape[-1])) for sample in samples])
+    return batch
+
+
 def detached_pool(batch, device):
     return {key: batch[key].detach().to(device=device, dtype=(torch.long if key == "neighbor_indices"
             else torch.bool if key == "neighbor_valid" else torch.float32)) for key in POOL_FIELDS}
 
 
-def balanced_gain_loss(prediction, target, valid):
+def balanced_gain_loss(prediction, target, valid, group_target=None):
     """One regression objective, equal weight for each present sign group."""
     element = F.smooth_l1_loss(prediction, target.detach(), reduction="none", beta=.1)
     means, active = [], []
-    for group in (target > 0, target == 0, target < 0):
+    grouping = target if group_target is None else group_target
+    for group in (grouping > 0, grouping == 0, grouping < 0):
         mask = valid & group
         count = mask.sum()
         means.append((element * mask).sum() / count.clamp_min(1))
@@ -91,7 +123,7 @@ def direct_marginal_loss(logits, target, valid):
 
 
 @torch.no_grad()
-def sample_exchange_proposals(scores, selected, redundant, owner):
+def sample_exchange_proposals(scores, selected, redundant, owner, utility=None):
     """Mix predicted and random old slots, and predicted/novel/random new slots.
 
     GT is used only for supervised proposal sampling here, never by inference.
@@ -116,20 +148,31 @@ def sample_exchange_proposals(scores, selected, redundant, owner):
         ranked = outside[scores[row, outside].argsort(descending=True, stable=True)]
         chosen_new = ranked[:16].tolist()
         chosen_set = set(chosen_new)
-        covered = {owners[index] for index in selected[row].nonzero(as_tuple=True)[0].tolist()
-                   if owners[index] >= 0}
-        novel = [index for index in outside_list
-                 if index not in chosen_set and owners[index] >= 0
-                 and owners[index] not in covered]
+        if utility is None:
+            covered = {owners[index] for index in selected[row].nonzero(as_tuple=True)[0].tolist()
+                       if owners[index] >= 0}
+            novel = [index for index in outside_list
+                     if index not in chosen_set and owners[index] >= 0
+                     and owners[index] not in covered]
+            novel_groups = None
+        else:
+            primary = utility[row] >= 1
+            uncovered = ~primary[selected[row]].any(0)
+            candidate_indices, gt_indices = (primary & uncovered[None]).nonzero(as_tuple=True)
+            novel_groups = {}
+            for index, group in zip(candidate_indices.tolist(), gt_indices.tolist()):
+                novel_groups.setdefault(index, set()).add(group)
+            novel = [index for index in outside_list if index not in chosen_set and index in novel_groups]
         if novel:
             novel = [novel[index] for index in torch.randperm(len(novel)).tolist()]
-        seen_gt = {owners[index] for index in chosen_new if owners[index] >= 0}
+        seen_gt = ({owners[index] for index in chosen_new if owners[index] >= 0} if novel_groups is None
+                   else set().union(*(novel_groups.get(index, set()) for index in chosen_new)))
         positives = []
         for index in novel:
-            group = owners[index]
-            if group not in seen_gt:
+            groups = {owners[index]} if novel_groups is None else novel_groups[index]
+            if groups - seen_gt:
                 positives.append(index)
-                seen_gt.add(group)
+                seen_gt.update(groups)
             if len(positives) == 8:
                 break
         for index in novel:
@@ -147,16 +190,17 @@ def sample_exchange_proposals(scores, selected, redundant, owner):
     return old, old_valid, new, new_valid
 
 
-def exchange_batch(head, pool, selected, owner, loss_valid):
+def exchange_batch(head, pool, selected, owner, loss_valid, utility=None):
     """Predict both sides of each swap under the identical remaining set."""
     core = _core()
     with torch.no_grad():
         scores = head(core.coverage_features(pool, selected))
         redundant = core.redundant_candidates(pool, selected)
-        old, old_valid, new, new_valid = sample_exchange_proposals(scores, selected, redundant, owner)
+        old, old_valid, new, new_valid = sample_exchange_proposals(scores, selected, redundant, owner, utility=utility)
         remaining = selected[:, None].expand(-1, old.shape[1], -1).clone()
         remaining.scatter_(2, old[..., None], False)
-        values = core.coverage_values(owner, remaining).float()
+        values = (core.coverage_values(owner, remaining) if utility is None
+                  else _set_core().marginal_values(utility, remaining)).float()
         target = values.gather(2, new[:, None].expand(-1, old.shape[1], -1)) - values.gather(2, old[..., None])
         valid = (old_valid[..., None] & new_valid[:, None]
                  & loss_valid.gather(1, old)[..., None] & loss_valid.gather(1, new)[:, None])
@@ -165,10 +209,16 @@ def exchange_batch(head, pool, selected, owner, loss_valid):
     return gain, target, valid
 
 
-def training_batch(head, pool, selected, owner, loss_valid, objective="pair"):
+def training_batch(head, pool, selected, owner, loss_valid, objective="pair", utility=None):
     if objective == "pair":
-        prediction, target, valid = exchange_batch(head, pool, selected, owner, loss_valid)
-        return prediction, target, valid, balanced_gain_loss(prediction, target, valid)
+        if utility is None:
+            prediction, target, valid = exchange_batch(head, pool, selected, owner, loss_valid)
+        else:
+            prediction, target, valid = exchange_batch(head, pool, selected, owner, loss_valid, utility=utility)
+        return prediction, target, valid, balanced_gain_loss(prediction, target, valid,
+            group_target=target.round() if utility is not None else None)
+    if utility is not None:
+        raise ValueError("Set utility targets require the pair objective")
     if objective == "direct_marginal":
         core = _core()
         target = core.coverage_values(owner, selected).float()
@@ -195,7 +245,7 @@ def choose_policy(trials):
 
 
 @torch.no_grad()
-def calibrate_policy(head, loader, relation_head, relation_gate, device, num_queries=300):
+def calibrate_policy(head, loader, relation_head, relation_gate, device, num_queries=300, coverage_target="owner"):
     core = _core()
     head.eval()
     trials = [{"margin": margin, **{key: 0 for key in (
@@ -204,11 +254,14 @@ def calibrate_policy(head, loader, relation_head, relation_gate, device, num_que
     for batch in loader:
         pool = core.prepare_coverage_pool(detached_pool(batch, device), relation_head, relation_gate)
         owner = batch["coverage_owner"].to(device=device, dtype=torch.long)
+        union_utility = (batch["union_utility"].to(device=device, dtype=torch.float32)
+                         if coverage_target != "owner" else None)
         for trial in trials:
             policy = {"enabled": True, "margin": trial["margin"], "max_swaps": 8,
                       "remove_candidates": 8, "incoming_candidates": 32}
             selected = core.select_coverage_swaps(pool, head, policy, num_queries=num_queries)
-            change = core.coverage_change(owner, selected, num_queries=num_queries)
+            change = (core.coverage_change(owner, selected, num_queries=num_queries) if union_utility is None
+                      else _set_core().coverage_change(union_utility, selected, num_queries=num_queries))
             for key in ("gained", "lost", "net", "original_covered", "selected_covered"):
                 trial[key] += int(change[key].sum())
             replacements = (selected >= num_queries).sum(1)
@@ -220,8 +273,9 @@ def calibrate_policy(head, loader, relation_head, relation_gate, device, num_que
     return choose_policy(trials)
 
 
-def _gain_statistics(prediction, target, valid, total):
-    for name, mask in (("positive", target > 0), ("zero", target == 0), ("negative", target < 0)):
+def _gain_statistics(prediction, target, valid, total, group_target=None):
+    grouping = target if group_target is None else group_target
+    for name, mask in (("positive", grouping > 0), ("zero", grouping == 0), ("negative", grouping < 0)):
         group = mask & valid
         total[f"{name}_pairs"] += int(group.sum())
         total[f"{name}_squared_error"] += float((prediction.detach()[group] - target[group]).square().sum())
@@ -232,6 +286,11 @@ def run(args, status):
     objective = getattr(args, "objective", "pair")
     initial_value_checkpoint = getattr(args, "initial_value_checkpoint", None)
     coverage_labels_root = getattr(args, "coverage_labels_root", None)
+    coverage_target = getattr(args, "coverage_target", "owner")
+    if coverage_target not in ("owner", "nearest_utility", "union_utility"):
+        raise ValueError(f"Unknown coverage target: {coverage_target}")
+    if coverage_target != "owner" and (coverage_labels_root is None or objective != "pair"):
+        raise ValueError("Set utility targets require coverage-labels-root and objective=pair")
     split = json.loads((args.cache_root / "split.json").read_text())
     fit, calibration = split["fit_ids"], split["calibration_ids"]
     if not fit or not calibration or len(set(fit + calibration)) != len(fit) + len(calibration):
@@ -247,7 +306,7 @@ def run(args, status):
     if not relation_gate.get("enabled", False):
         raise RuntimeError("Frozen relation gate must be enabled to identify removable redundant slots")
     relation_before = {key: value.detach().clone() for key, value in relation_head.state_dict().items()}
-    head = core.CoverageValueHead().to(device)
+    head = (core.CoverageValueHead() if coverage_target == "owner" else _set_core().SetCoverageValueHead()).to(device)
     if initial_value_checkpoint is None:
         initial_path = args.cache_root / "initial_head.pth"
         head.net.load_state_dict(torch.load(initial_path, map_location=device, weights_only=True), strict=True)
@@ -260,10 +319,10 @@ def run(args, status):
         raise RuntimeError(f"Expected 1153 trainable value parameters, got {parameter_count}")
     optimizer = torch.optim.AdamW(head.parameters(), lr=.001, weight_decay=.0001)
     loader_args = dict(batch_size=args.batch_size, num_workers=args.num_workers, drop_last=False,
-                       persistent_workers=args.num_workers > 0, pin_memory=device.type == "cuda")
-    fit_loader = torch.utils.data.DataLoader(CoverageCache(args.cache_root, args.labels_root, fit, coverage_labels_root), shuffle=True,
+                       persistent_workers=args.num_workers > 0, pin_memory=device.type == "cuda", collate_fn=coverage_collate)
+    fit_loader = torch.utils.data.DataLoader(CoverageCache(args.cache_root, args.labels_root, fit, coverage_labels_root, coverage_target), shuffle=True,
                                            generator=torch.Generator().manual_seed(0), **loader_args)
-    calibration_loader = torch.utils.data.DataLoader(CoverageCache(args.cache_root, args.labels_root, calibration, coverage_labels_root),
+    calibration_loader = torch.utils.data.DataLoader(CoverageCache(args.cache_root, args.labels_root, calibration, coverage_labels_root, coverage_target),
                                                    shuffle=False, **loader_args)
     protocol = {"seed": 0, "epochs": args.epochs, "batch_size": args.batch_size,
                 "learning_rate": .001, "weight_decay": .0001, "precision": "float32",
@@ -271,6 +330,8 @@ def run(args, status):
                 "trainable_parameters": parameter_count, "frozen_relation_parameters": sum(p.numel() for p in relation_head.parameters()),
                 "detector_parameters_loaded": 0, "cached_features_detached": True,
                 "initial_head": str(initial_path.resolve()), "objective": objective,
+                "coverage_target": coverage_target,
+                "score_activation": "sigmoid" if coverage_target == "owner" else "softplus",
                 "initial_value_checkpoint": str(initial_path.resolve()) if initial_value_checkpoint is not None else None,
                 "coverage": "Single nearest GT owner, IoU>=0.5; no GT classes used; distinct owner coverage count.",
                 "loss": "SmoothL1(beta=0.1) on same-remaining-set predicted gain; equal means over present positive/zero/negative groups.",
@@ -284,6 +345,15 @@ def run(args, status):
     protocol["training_statistics_unit"] = "exchange pairs"
     if coverage_labels_root is not None:
         protocol["loss_valid"] = "geometric coverage_owner>=0 OR NOT ignored_overlap; nearest GT IoU>=0.5 positives remain valid even in raw ignore regions"
+    if coverage_target != "owner":
+        protocol.update(coverage="F(S)=sum_g max_i u(i,g), u=1[IoU>=0.5]+0.01/max(1,G)*IoU; "
+                                 + ("only nearest-GT edge per candidate." if coverage_target == "nearest_utility"
+                                    else "all candidate-GT edges."),
+                        loss="SmoothL1(beta=0.1) on same-remaining-set marginal utility difference; equal means over positive/zero/negative rounded target groups.",
+                        proposal_sampling="Old:4 lowest predicted+4 random trusted redundant; new:16 highest predicted+up to8 novel primary-utility candidates favoring distinct uncovered GT+random fill to32.",
+                        calibration_coverage="union", supervision_uses_classes=False, inference_uses_gt=False,
+                        training_gt_usage="Ground-truth boxes define utility labels and supervised novel proposals; no teacher network or distillation.",
+                        quality_weight=.01, training_sign_groups="target.round(): primary coverage net gain")
     if objective == "direct_marginal":
         protocol.update(loss="BCEWithLogits over all valid candidate marginal-coverage labels, natural frequency mean, no added weights.",
                         proposal_sampling="None for loss; supervise every candidate under the current selected set.",
@@ -291,7 +361,7 @@ def run(args, status):
     history = {"protocol": protocol, "epochs": []}
     best_score, best = None, None
     updates, seen_batches, first_update = 0, 0, None
-    print(f"Training geometric coverage head: {parameter_count} parameters; objective={objective}; "
+    print(f"Training geometric coverage head: {parameter_count} parameters; objective={objective}; target={coverage_target}; "
           f"frozen relation gate={relation_gate}", flush=True)
     for epoch in range(1, args.epochs + 1):
         status.update(epoch=epoch, stage="training", optimizer_updates=updates)
@@ -303,6 +373,8 @@ def run(args, status):
         for batch in fit_loader:
             pool = core.prepare_coverage_pool(detached_pool(batch, device), relation_head, relation_gate)
             owner = batch["coverage_owner"].to(device=device, dtype=torch.long)
+            utility = (batch["coverage_utility"].detach().to(device=device, dtype=torch.float32)
+                       if coverage_target != "owner" else None)
             valid_candidates = batch["loss_valid"].to(device=device, dtype=torch.bool)
             kind = "original" if seen_batches % 2 == 0 else "onpolicy"
             seen_batches += 1
@@ -315,8 +387,8 @@ def run(args, status):
                         "remove_candidates": 8, "incoming_candidates": 32}, num_queries=args.num_queries)
                     selected.scatter_(1, indices, True)
             totals[f"{kind}_images"] += len(owner)
-            prediction, target, valid, loss = training_batch(head, pool, selected, owner, valid_candidates, objective)
-            _gain_statistics(prediction, target, valid, totals)
+            prediction, target, valid, loss = training_batch(head, pool, selected, owner, valid_candidates, objective, utility=utility)
+            _gain_statistics(prediction, target, valid, totals, group_target=target.round() if utility is not None else None)
             if not bool(valid.any()):
                 totals["skipped_batches"] += 1
                 continue
@@ -349,7 +421,7 @@ def run(args, status):
             totals[f"{name}_mse"] = totals.pop(f"{name}_squared_error") / count if count else None
         status.update(epoch=epoch, stage="calibrating", optimizer_updates=updates)
         write_json(args.output_dir / "status.json", status)
-        calibrated = calibrate_policy(head, calibration_loader, relation_head, relation_gate, device, args.num_queries)
+        calibrated = calibrate_policy(head, calibration_loader, relation_head, relation_gate, device, args.num_queries, coverage_target)
         record = {"epoch": epoch, "optimizer_updates": updates, "training": totals, "calibration": calibrated}
         history["epochs"].append(record)
         score = tuple(calibrated["checkpoint_score"])
@@ -389,6 +461,7 @@ def main():
     parser.add_argument("--initial-value-checkpoint", type=Path,
                         help="Optional existing value best.pth state_dict; otherwise use cached original representative head")
     parser.add_argument("--objective", choices=("pair", "direct_marginal"), default="pair")
+    parser.add_argument("--coverage-target", choices=("owner", "nearest_utility", "union_utility"), default="owner")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--epochs", type=int, default=5)

@@ -1,0 +1,16 @@
+__include__: [../boundary_query_v1/common.yml]
+
+epochs: 80
+resume: null
+tuning: null
+HGNetv2:
+  pretrained: false
+train_dataloader:
+  dataset:
+    transforms:
+      policy:
+        epoch: 72
+  collate_fn:
+    stop_epoch: 72
+# The dedicated continuation runner uses fixed-rate optimizer groups and
+# fresh optimizer/EMA state after strictly loading the same archived G5 EMA.

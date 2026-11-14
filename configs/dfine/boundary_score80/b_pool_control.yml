@@ -1,0 +1,3 @@
+__include__: [c_boundary_score.yml]
+DFINEBoundaryScore:
+  use_boundary_score: false

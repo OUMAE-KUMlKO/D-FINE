@@ -1,0 +1,25 @@
+__include__:
+  - /cluster/home/zzy/D-FINE/desired_results/visdrone_dfine_ddf_on_seed0_ap28.1196/archive_eval.yml
+
+# Preserve archived native D-FINE, DDF=1.5 and its annotation IDs.
+# Match G5 A's continuation protocol; the shared runner constructs fixed LRs.
+epochs: 32
+resume: null
+tuning: null
+seed: 0
+use_wandb: false
+find_unused_parameters: true
+ema:
+  decay: 0.999
+  warmups: 0
+optimizer:
+  lr: 0.000025
+  params:
+    - params: '^backbone\.'
+      lr: 0.00001
+train_dataloader:
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_dfine_ddf_on_seed0_ap28.1196/annotations/train.json
+val_dataloader:
+  dataset:
+    ann_file: /cluster/home/zzy/D-FINE/desired_results/visdrone_dfine_ddf_on_seed0_ap28.1196/annotations/val.json

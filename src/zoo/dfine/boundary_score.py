@@ -1,0 +1,312 @@
+"""G5 query selection using boundary evidence and the existing class head."""
+
+import math
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from ...core import register
+from .all_layer_strip import DFINEAllLayerStrip
+
+
+def _gather(values, indices):
+    return values.gather(1, indices[..., None].expand(-1, -1, values.shape[-1]))
+
+
+def _pairwise_iou(anchors, boxes):
+    """Broadcast aligned cxcywh boxes to [B, anchors, candidates]."""
+    anchor_sizes, sizes = anchors[..., 2:].clamp_min(0), boxes[..., 2:].clamp_min(0)
+    lower = torch.maximum((anchors[..., :2] - anchor_sizes / 2)[:, :, None],
+                          (boxes[..., :2] - sizes / 2)[:, None])
+    upper = torch.minimum((anchors[..., :2] + anchor_sizes / 2)[:, :, None],
+                          (boxes[..., :2] + sizes / 2)[:, None])
+    intersection = (upper - lower).clamp_min(0).prod(-1)
+    union = anchor_sizes.prod(-1)[:, :, None] + sizes.prod(-1)[:, None] - intersection
+    return intersection / union.clamp_min(torch.finfo(boxes.dtype).tiny)
+
+
+@torch.no_grad()
+def retained_set_selection(scores, boxes, selected, num_queries=300, strength=.5, iou_threshold=.8):
+    """Lower incoming scores using only retained, at-least-as-strong native queries.
+
+    ``selected`` is the unpenalized boundary Top300; native queries occupy the
+    pool prefix. Native anchors are never penalized, so every anchor remains
+    selected. Incoming or discarded native queries cannot suppress others.
+    All pair geometry is computed together in [B,Q,N], without iterative NMS.
+    """
+    if (scores.ndim != 2 or boxes.shape != (*scores.shape, 4)
+            or selected.shape != (scores.shape[0], num_queries) or selected.dtype != torch.long
+            or not 0 < num_queries <= scores.shape[1]):
+        raise ValueError("Expected scores[B,N], boxes[B,N,4] and selected Long[B,Q]")
+    if not math.isfinite(strength) or strength < 0 or not math.isfinite(iou_threshold) or not 0 <= iou_threshold < 1:
+        raise ValueError("Penalty must be nonnegative and IoU threshold must be in [0,1)")
+    scores, boxes = scores.detach().float(), boxes.detach().float()
+    penalty = torch.zeros_like(scores)
+    if strength == 0:
+        return selected, penalty
+    anchors = _gather(boxes, selected)
+    anchor_scores = scores.gather(1, selected)
+    iou = _pairwise_iou(anchors, boxes)
+    eligible = ((selected < num_queries)[:, :, None]
+                & (anchor_scores[:, :, None] >= scores[:, None]) & (iou >= iou_threshold))
+    maximum = iou.masked_fill(~eligible, 0).amax(dim=1)
+    penalty = strength * ((maximum - iou_threshold) / (1 - iou_threshold)).clamp(0, 1)
+    penalty[:, :num_queries] = 0
+    selected_new = (scores - penalty).argsort(dim=1, descending=True, stable=True)[:, :num_queries]
+    return selected_new, penalty
+
+
+@torch.no_grad()
+def _representative_mask(scores, boxes, selected, num_queries=300, iou_threshold=.8):
+    """Selected candidates without a higher-ranked cross-set IoU neighbor.
+
+    Returns Bool[B,Q] in ``selected`` order. Ties use the smaller original pool
+    index, matching stable score sorting. This is a local-peak test, not a
+    greedy suppression pass: a non-peak never becomes an anchor later.
+    """
+    scores, boxes = scores.detach().float(), boxes.detach().float()
+    selected_boxes = _gather(boxes, selected)
+    selected_scores = scores.gather(1, selected)
+    iou = _pairwise_iou(selected_boxes, selected_boxes)
+    native = selected < num_queries
+    cross_set = native[:, :, None] != native[:, None, :]
+    higher = ((selected_scores[:, :, None] > selected_scores[:, None, :])
+              | ((selected_scores[:, :, None] == selected_scores[:, None, :])
+                 & (selected[:, :, None] < selected[:, None, :])))
+    return ~(cross_set & higher & (iou >= iou_threshold)).any(dim=1)
+
+
+@torch.no_grad()
+def representative_set_selection(scores, boxes, selected, num_queries=300, strength=.5, iou_threshold=.8):
+    """Use retained cross-set local peaks to softly lower redundant candidates.
+
+    Native peaks may suppress incoming candidates and incoming peaks may
+    suppress native candidates. Peaks remain unpenalized and therefore stay
+    selected. No scores, boxes, or supervised logits are modified in place.
+    """
+    if (scores.ndim != 2 or boxes.shape != (*scores.shape, 4)
+            or selected.shape != (scores.shape[0], num_queries) or selected.dtype != torch.long
+            or not 0 < num_queries <= scores.shape[1]):
+        raise ValueError("Expected scores[B,N], boxes[B,N,4] and selected Long[B,Q]")
+    if not math.isfinite(strength) or strength < 0 or not math.isfinite(iou_threshold) or not 0 <= iou_threshold < 1:
+        raise ValueError("Penalty must be nonnegative and IoU threshold must be in [0,1)")
+    scores, boxes = scores.detach().float(), boxes.detach().float()
+    penalty = torch.zeros_like(scores)
+    if strength == 0:
+        return selected, penalty
+    representatives = _representative_mask(scores, boxes, selected, num_queries, iou_threshold)
+    anchor_scores = scores.gather(1, selected)
+    target_indices = torch.arange(scores.shape[1], device=scores.device)[None, None, :]
+    cross_set = (selected < num_queries)[:, :, None] != (target_indices < num_queries)
+    higher = ((anchor_scores[:, :, None] > scores[:, None])
+              | ((anchor_scores[:, :, None] == scores[:, None]) & (selected[:, :, None] < target_indices)))
+    iou = _pairwise_iou(_gather(boxes, selected), boxes)
+    eligible = representatives[:, :, None] & cross_set & higher & (iou >= iou_threshold)
+    maximum = iou.masked_fill(~eligible, 0).amax(dim=1)
+    penalty = strength * ((maximum - iou_threshold) / (1 - iou_threshold)).clamp(0, 1)
+    penalty.scatter_(1, selected, penalty.gather(1, selected).masked_fill(representatives, 0))
+    selected_new = (scores - penalty).argsort(dim=1, descending=True, stable=True)[:, :num_queries]
+    return selected_new, penalty
+
+
+class BoundaryScoreFrontEnd(nn.Module):
+    """Score a native Top-1200 pool while preserving original query values.
+
+    Four 3x3 boundary bands use stride-8 evidence and +/-4 input pixels.
+    The existing class head reads a zero-initialized boundary residual only
+    for scoring. The decoder receives detached original memory and boxes.
+    """
+
+    num_queries = 300
+    feature_stride = 8
+
+    def __init__(
+        self, hidden_dim=256, num_classes=10, pool_size=1200,
+        evidence_dim=32, along=3, normal=3, use_boundary_score=True,
+        selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
+        query_conditioned=False,
+    ):
+        super().__init__()
+        if pool_size < self.num_queries:
+            raise ValueError("pool_size must retain all 300 original query candidates")
+        if min(evidence_dim, along, normal) < 1:
+            raise ValueError("Evidence dimensions and sampling counts must be positive")
+        if (not math.isfinite(selection_penalty) or selection_penalty < 0
+                or not math.isfinite(selection_iou_threshold) or not 0 <= selection_iou_threshold < 1):
+            raise ValueError("Penalty must be nonnegative and IoU threshold must be in [0,1)")
+        if selection_mode not in ('retained', 'representative'):
+            raise ValueError("selection_mode must be retained or representative")
+        self.hidden_dim = hidden_dim
+        self.num_classes = num_classes
+        self.pool_size = pool_size
+        self.evidence_dim = evidence_dim
+        self.along = along
+        self.normal = normal
+        self.use_boundary_score = use_boundary_score
+        self.query_conditioned = query_conditioned
+        self.selection_penalty = float(selection_penalty)
+        self.selection_iou_threshold = float(selection_iou_threshold)
+        self.selection_mode = selection_mode
+        self.projection = self.boundary_encoder = self.fusion = self.delta_projection = None
+        self.query_gate = None
+        if use_boundary_score:
+            self.projection = nn.Conv2d(hidden_dim, evidence_dim, 1)
+            self.boundary_encoder = nn.Linear(4 * normal * evidence_dim, evidence_dim)
+            self.fusion = nn.Sequential(nn.LayerNorm(evidence_dim), nn.GELU())
+            self.delta_projection = nn.Linear(evidence_dim, hidden_dim)
+            nn.init.zeros_(self.delta_projection.weight)
+            nn.init.zeros_(self.delta_projection.bias)
+            # Construct after every existing layer to preserve their RNG stream.
+            if query_conditioned:
+                self.query_gate = nn.Linear(hidden_dim, evidence_dim)
+                nn.init.zeros_(self.query_gate.weight)
+                nn.init.zeros_(self.query_gate.bias)
+        self.register_buffer("tangent_positions", torch.linspace(-.5, .5, along) if along > 1
+                             else torch.zeros(1), persistent=False)
+        self.register_buffer("normal_offsets", torch.linspace(-4., 4., normal) if normal > 1
+                             else torch.zeros(1), persistent=False)
+
+    def _pool_indices(self, scores):
+        """Keep the native torch.topk ordering, including ties, in the prefix."""
+        count = min(self.pool_size, scores.shape[1])
+        original = scores.topk(self.num_queries, dim=1).indices
+        if count == self.num_queries:
+            return original
+        original_mask = torch.zeros_like(scores, dtype=torch.bool).scatter_(1, original, True)
+        remaining = scores.masked_fill(original_mask, -torch.inf).topk(count - self.num_queries, dim=1).indices
+        return torch.cat((original, remaining), dim=1)
+
+    def _boundary_evidence(self, feature, boxes, image_size, pool_memory=None):
+        height, width = image_size
+        cx, cy, bw, bh = [value[..., None, None] for value in boxes.unbind(-1)]
+        tangent = self.tangent_positions.to(boxes.dtype)[None, None, :, None]
+        offsets = self.normal_offsets.to(boxes.dtype)[None, None, None, :]
+        along_y = (cy + tangent * bh).expand(-1, -1, -1, self.normal)
+        along_x = (cx + tangent * bw).expand(-1, -1, -1, self.normal)
+        left = (cx - bw / 2 - offsets / width).expand(-1, -1, self.along, -1)
+        right = (cx + bw / 2 + offsets / width).expand_as(left)
+        top = (cy - bh / 2 - offsets / height).expand_as(left)
+        bottom = (cy + bh / 2 + offsets / height).expand_as(left)
+        # Preserve L/R/T/B order and outward normals; pool only tangent samples.
+        grid = torch.stack((torch.stack((left, along_y), -1), torch.stack((right, along_y), -1),
+                            torch.stack((along_x, top), -1), torch.stack((along_x, bottom), -1)), dim=2)
+        batch, count = boxes.shape[:2]
+        valid = ((grid >= 0) & (grid <= 1)).all(-1)
+        grid = grid.reshape(batch, count, 4 * self.along * self.normal, 2)
+        sampled = F.grid_sample(self.projection(feature), grid * 2 - 1, mode="bilinear",
+                                padding_mode="zeros", align_corners=False)
+        sampled = sampled.permute(0, 2, 3, 1).reshape(batch, count, 4, self.along, self.normal, self.evidence_dim)
+        sampled = sampled * valid[..., None]
+        evidence = sampled.sum(3) / valid.sum(3).clamp(min=1)[..., None]
+        if self.query_gate is not None:
+            if pool_memory is None:
+                raise ValueError("Candidate memory is required for query-conditioned boundary evidence")
+            gate = 2 * self.query_gate(pool_memory.detach()).sigmoid()
+            evidence = evidence * gate[:, :, None, None, :]
+        return self.boundary_encoder(evidence.flatten(2))
+
+    def forward(self, memory, logits, anchors_unact, feature, bbox_head, score_head, spatial_shapes):
+        if memory.shape[1] < self.num_queries:
+            raise ValueError("At least 300 candidates are required")
+        if memory.shape[-1] != self.hidden_dim or logits.shape[-1] != self.num_classes:
+            raise ValueError("Candidate memory/logit dimensions do not match the front end")
+        if tuple(feature.shape[-2:]) != tuple(spatial_shapes[0]):
+            raise ValueError("Boundary evidence must be the encoder's stride-8 feature level")
+        ids = self._pool_indices(logits.amax(-1))
+        pool_memory, base_logits = _gather(memory, ids), _gather(logits, ids)
+        anchors_unact = anchors_unact.expand(memory.shape[0], -1, -1)
+        coarse_unact = bbox_head(pool_memory) + _gather(anchors_unact, ids)
+        boxes = coarse_unact.sigmoid()
+        if self.use_boundary_score:
+            image_size = (feature.shape[-2] * self.feature_stride, feature.shape[-1] * self.feature_stride)
+            evidence = self._boundary_evidence(feature, boxes.detach(), image_size, pool_memory=pool_memory)
+            boundary_delta = self.delta_projection(self.fusion(evidence))
+            # Preserve the original logits exactly at zero initialization.
+            pool_logits = base_logits + F.linear(boundary_delta, score_head.weight, bias=None)
+        else:
+            boundary_delta = torch.zeros_like(pool_memory)
+            pool_logits = base_logits
+        scores = pool_logits.amax(-1)
+        selected = scores.argsort(dim=1, descending=True, stable=True)[:, :self.num_queries]
+        penalty = torch.zeros_like(scores, dtype=torch.float32)
+        if self.use_boundary_score and self.selection_penalty > 0:
+            selector = representative_set_selection if self.selection_mode == 'representative' else retained_set_selection
+            selected, penalty = selector(
+                scores, boxes, selected, num_queries=self.num_queries,
+                strength=self.selection_penalty, iou_threshold=self.selection_iou_threshold,
+            )
+        pool = {
+            "ids": ids, "memory": pool_memory, "boxes": boxes, "coarse_unact": coarse_unact,
+            "base_logits": base_logits, "logits": pool_logits,
+            "selected_local": selected, "boundary_delta": boundary_delta,
+            "selection_penalty": penalty, "selection_scores": scores.detach().float() - penalty,
+        }
+        return {
+            "content": _gather(pool_memory, selected).detach(),
+            "boxes_unact": _gather(coarse_unact, selected).detach(),
+            "enc_logits": pool_logits, "enc_boxes": boxes, "pool": pool,
+        }
+
+
+@register()
+class DFINEBoundaryScore(DFINEAllLayerStrip):
+    """Six-layer G5 with shared-classifier boundary scores and 300 queries."""
+
+    __inject__ = ['backbone', 'encoder', 'decoder']
+
+    def __init__(
+        self, backbone, encoder, decoder, feature_level=0, hidden_dim=64,
+        num_points=5, kernel_size=3, offset_pixels=1.0, query_chunk_size=32,
+        checkpoint_strips=True, normal_points=3, normal_kernel_size=1,
+        use_log_prior=True, query_fusion="concat", query_pool_size=1200,
+        query_evidence_dim=32, query_along=3, query_normal=3, use_boundary_score=True,
+        selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
+        query_conditioned=False,
+    ):
+        if decoder.num_queries != 300 or decoder.num_layers != 6:
+            raise ValueError('Boundary score requires the six-layer, 300-query G5 decoder')
+        if decoder.learn_query_content or decoder.query_select_method != 'default':
+            raise ValueError('Boundary score requires default selection and learn_query_content=False')
+        super().__init__(
+            backbone, encoder, decoder, feature_level=feature_level, hidden_dim=hidden_dim,
+            num_points=num_points, kernel_size=kernel_size, offset_pixels=offset_pixels,
+            query_chunk_size=query_chunk_size, checkpoint_strips=checkpoint_strips,
+            normal_points=normal_points, normal_kernel_size=normal_kernel_size,
+            use_log_prior=use_log_prior, query_fusion=query_fusion,
+        )
+        self.frontend = BoundaryScoreFrontEnd(
+            hidden_dim=decoder.hidden_dim, num_classes=decoder.num_classes,
+            pool_size=query_pool_size, evidence_dim=query_evidence_dim,
+            along=query_along, normal=query_normal, use_boundary_score=use_boundary_score,
+            selection_penalty=selection_penalty, selection_iou_threshold=selection_iou_threshold,
+            selection_mode=selection_mode,
+            query_conditioned=query_conditioned,
+        )
+
+    def forward(self, images, targets=None):
+        features = self.encoder(self.backbone(images))
+        if self.feature_level >= len(features):
+            raise ValueError('feature_level is outside the Encoder output list')
+        selected_indices = None
+
+        def initialize(memory, logits, anchors, bbox_head, spatial_shapes):
+            nonlocal selected_indices
+            initialized = self.frontend(
+                memory, logits, anchors, features[0], bbox_head,
+                self.decoder.enc_score_head, spatial_shapes,
+            )
+            selected_indices = initialized['pool']['selected_local']
+            return initialized
+
+        def refine(layer_index, queries, boxes, distribution):
+            return self.refiner(
+                layer_index, features[self.feature_level], queries, boxes,
+                images.shape[-2:], distribution, self.checkpoint_strips,
+            )
+
+        # Targets are passed only to the decoder's native denoising mechanism.
+        output = self.decoder(features, targets, distribution_refiner=refine, query_initializer=initialize)
+        if self.training:
+            output.setdefault('enc_meta', {})['selected_indices'] = selected_indices
+        return output

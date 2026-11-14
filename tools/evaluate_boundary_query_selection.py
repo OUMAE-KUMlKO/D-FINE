@@ -38,9 +38,11 @@ def timestamp():
 class SelectionAudit:
     """Observe the frontend without changing queries or retaining predictions."""
 
-    def __init__(self, mode, retain_indices=False):
+    def __init__(self, mode, retain_indices=False, capture_gt=False):
         self.mode = mode
         self.retain_indices = retain_indices
+        self.capture_gt = capture_gt
+        self.pending_gt = None
         self.records = []
         self.pending_ids = None
         self.batch_checked = False
@@ -102,6 +104,7 @@ class SelectionAudit:
     def finish_batch(self):
         require(self.batch_checked, "Validation batch did not pass through the frontend")
         self.pending_ids = None
+        self.pending_gt = None
 
     def validate(self, expected_ids):
         actual_ids = [record["image_id"] for record in self.records]
@@ -127,6 +130,17 @@ class AuditedLoader:
         for samples, targets in self.loader:
             image_ids = [int(target["image_id"].item()) for target in targets]
             self.audit.start_batch(image_ids)
+            if self.audit.capture_gt:
+                if __package__:
+                    from .extract_boundary_query_candidates import normalize_gt_boxes
+                else:
+                    from extract_boundary_query_candidates import normalize_gt_boxes
+
+                self.audit.pending_gt = [
+                    {"gt_boxes": normalize_gt_boxes(target, samples.shape[-2:]),
+                     "gt_labels": target["labels"].detach().cpu().long(),
+                     "gt_area": target["area"].detach().cpu()}
+                    for target in targets]
             yield samples, targets
             self.audit.finish_batch()
 
@@ -177,6 +191,49 @@ class RelationOverride:
                 "scope": "selection only, batch4 except last; excludes frontend and output gathering; not batch1 latency"}
 
 
+class GTSelectionOverride:
+    """Explicit oracle: GT chooses indices, while all decoder inputs stay predicted."""
+
+    def __init__(self, audit, cache_dir, class_aware):
+        self.audit, self.cache_dir = audit, cache_dir
+        self.class_aware = class_aware
+        self.events = []
+
+    def __call__(self, frontend, inputs, output):
+        import numpy as np
+        import torch
+        from analysis.g5_gt_query_selection import select_gt_indices
+        from analysis.g5_relation_soft_selection import replace_frontend_selection
+
+        require(frontend.selection_only and not frontend.training, "Expected evaluation-only selection")
+        pool = output["pool"]
+        require(pool["boxes"].shape[1] == 1200, "GT comparison requires the same 1200 candidates")
+        require(self.audit.pending_gt is not None, "Oracle needs the current validation targets")
+        selections = []
+        started = time.perf_counter()
+        for row, (image_id, gt) in enumerate(zip(self.audit.pending_ids, self.audit.pending_gt)):
+            with np.load(self.cache_dir / f"{image_id}.npz", allow_pickle=False) as cached:
+                for key, cache_key in (("ids", "pool_ids"), ("boxes", "boxes"), ("logits", "logits")):
+                    require(np.array_equal(pool[key][row].detach().cpu().numpy(), cached[cache_key]),
+                            f"Candidate {key} changed between evaluation modes for {image_id}")
+                for key in ("gt_boxes", "gt_labels"):
+                    require(np.array_equal(gt[key].numpy(), cached[key]),
+                            f"Validation GT changed between modes for {image_id}")
+            selections.append(select_gt_indices(
+                pool["boxes"][row], pool["logits"][row],
+                gt["gt_boxes"].to(pool["boxes"].device), gt["gt_labels"].to(pool["boxes"].device),
+                class_aware=self.class_aware, num_queries=NUM_QUERIES, max_exchanges=40))
+        selected = torch.stack(selections)
+        result = replace_frontend_selection(output, selected)
+        self.events.append(((time.perf_counter() - started) * 1000, len(selected)))
+        return result
+
+    def timing(self):
+        return {"amortized_ms_per_image": sum(ms for ms, _ in self.events) /
+                    sum(count for _, count in self.events),
+                "scope": "wall time including CPU greedy GT search, cache equality checks and gathering; not deployment latency"}
+
+
 class RelationPoolCache:
     """Save current predictions and known validation GT for offline diagnostics only."""
 
@@ -202,8 +259,11 @@ class RelationPoolCache:
             "ids", "boxes", "logits", "exists_logits", "representative_logits", "score",
             "relation_logits", "neighbor_indices", "neighbor_valid")}
         for row, image_id in enumerate(self.audit.pending_ids):
-            with np.load(self.previous_cache / f"{image_id}.npz", allow_pickle=False) as old:
-                gt = {key: old[key].copy() for key in ("gt_boxes", "gt_labels", "gt_area")}
+            if self.previous_cache is None:
+                gt = {key: value.numpy() for key, value in self.audit.pending_gt[row].items()}
+            else:
+                with np.load(self.previous_cache / f"{image_id}.npz", allow_pickle=False) as old:
+                    gt = {key: old[key].copy() for key in ("gt_boxes", "gt_labels", "gt_area")}
             labels = _make_labels(fields["boxes"][row], torch.from_numpy(gt["gt_boxes"]))
             values = {key: value[row].numpy() for key, value in fields.items()}
             values["pool_ids"] = values.pop("ids")
@@ -338,13 +398,29 @@ class RelationProbeOverride(RelationOverride):
         return result
 
 
+def coverage_head_from_checkpoint(checkpoint, device):
+    """Keep training/inference activations consistent without changing parameters."""
+    if __package__:
+        from .analysis.g5_coverage_value import CoverageValueHead
+        from .analysis.g5_set_coverage import SetCoverageValueHead
+    else:
+        from analysis.g5_coverage_value import CoverageValueHead
+        from analysis.g5_set_coverage import SetCoverageValueHead
+
+    activation = checkpoint.get("protocol", {}).get("score_activation", "sigmoid")
+    require(activation in ("sigmoid", "softplus"), f"Unknown coverage activation: {activation}")
+    head_type = SetCoverageValueHead if activation == "softplus" else CoverageValueHead
+    head = head_type().to(device).float().eval()
+    head.load_state_dict(checkpoint["state_dict"], strict=True)
+    return head
+
+
 class CoverageValueOverride(RelationOverride):
     """Predict geometric coverage gains using a frozen relation head and value MLP."""
 
     def __init__(self, mode, value_dir, model, device):
         super().__init__(strength=1.)
         import torch
-        from analysis.g5_coverage_value import CoverageValueHead
         from analysis.g5_relation_probe import RelationProbeHead
 
         checkpoint = torch.load(value_dir / "best.pth", map_location="cpu", weights_only=False)
@@ -352,8 +428,8 @@ class CoverageValueOverride(RelationOverride):
         self.policy = dict(checkpoint["policy"])
         if mode == "coverage_swap_raw":
             self.policy.update(enabled=True, margin=0.)
-        self.head = CoverageValueHead().to(device).float().eval()
-        self.head.load_state_dict(checkpoint["state_dict"], strict=True)
+        self.protocol = checkpoint.get("protocol", {})
+        self.head = coverage_head_from_checkpoint(checkpoint, device)
         require(sum(p.numel() for p in self.head.parameters()) == 1153, "Coverage head size changed")
         self.head_path = value_dir / "best.pth"
         self.relation_path = Path(checkpoint["relation_checkpoint"])
@@ -406,7 +482,8 @@ def analyze_relation_replay(output_dir, summary):
     cache_dir = output_dir / "candidate_cache"
     coverage_probe = bool(summary["evaluation"].get("coverage_value_dir")
                           or summary["evaluation"].get("coverage_value_root"))
-    if not coverage_probe:
+    gt_probe = bool(summary["evaluation"].get("gt_selector_ablation"))
+    if not coverage_probe and not gt_probe:
         summary["relation_diagnostics"] = analyze_relations(cache_dir, output_dir / "relation_diagnostics")
     # Keep the established analyzer's aggregation and report schema intact.
     for mode, result in summary["modes"].items():
@@ -416,6 +493,7 @@ def analyze_relation_replay(output_dir, summary):
         raw = {}
         against_representative = {}
         coverage_totals = {}
+        union_calibration = result.get("coverage_calibration") == "union"
         for record in records:
             with np.load(cache_dir / f"{record['image_id']}.npz", allow_pickle=False) as stored:
                 cache = dict(stored)
@@ -423,7 +501,7 @@ def analyze_relation_replay(output_dir, summary):
             cache["reranked_indices"] = np.asarray(record["selected_indices"], dtype=np.int64)
             image_result = _analyze_image(cache)
             _merge(raw, image_result)
-            if coverage_probe:
+            if coverage_probe and not union_calibration:
                 import torch
                 from analysis.g5_coverage_value import coverage_owner
 
@@ -441,15 +519,26 @@ def analyze_relation_replay(output_dir, summary):
                            "lost": len(np.setdiff1d(previous, current)),
                            "net": len(current) - len(previous)}
                     _merge(coverage_totals.setdefault(size, {}), row)
-            elif mode != "representative_rerank":
+            elif not coverage_probe and mode != "representative_rerank" and not gt_probe:
                 cache["original_indices"] = representative_indices
                 _merge(against_representative, _analyze_image(cache))
         report = _finalize(raw)
+        if union_calibration:
+            coverage_totals = {}
+            for size in ("all", "small"):
+                row = report["swaps"]["0.5"]["geometry"]["coverage_change"][size]
+                coverage_totals[size] = {
+                    "gt_count": row["gt_count"], "original_covered": row["original_covered_gt_count"],
+                    "selected_covered": row["reranked_covered_gt_count"], "gained": row["gained_gt_count"],
+                    "lost": row["lost_gt_count"], "net": row["net_covered_gt_change"]}
         report["definitions_source"] = "tools/analysis/g5_candidate_swap_diagnostics.py::analyze_cache"
         write_json(output_dir / mode / "candidate_diagnostics.json", report)
         result["candidate_diagnostics"] = str(output_dir / mode / "candidate_diagnostics.json")
         if coverage_totals:
-            coverage_totals["definition"] = "Distinct nearest-GT owners at IoU >= 0.5, one owner per candidate; same objective as training-side calibration. Not the all-edge union coverage in candidate_diagnostics."
+            coverage_totals["definition"] = (
+                "All qualifying candidate-GT edges at IoU >= 0.5; no class gate; union coverage, same as calibration."
+                if union_calibration else
+                "Distinct nearest-GT owners at IoU >= 0.5, one owner per candidate; same objective as training-side calibration. Not the all-edge union coverage in candidate_diagnostics.")
             write_json(output_dir / mode / "coverage_objective_diagnostics.json", coverage_totals)
             result["coverage_objective_diagnostics"] = coverage_totals
         if against_representative:
@@ -485,9 +574,13 @@ def run(args, status):
     coverage_value_dir = getattr(args, "coverage_value_dir", None)
     coverage_value_root = getattr(args, "coverage_value_root", None)
     coverage_probe = bool(coverage_value_dir or coverage_value_root)
-    diagnostics_enabled = bool(relation_strengths or value_phase or relation_probe_root or coverage_probe)
+    gt_probe = getattr(args, "gt_selector_ablation", False)
+    diagnostics_enabled = bool(relation_strengths or value_phase or relation_probe_root or coverage_probe or gt_probe)
+    if gt_probe:
+        require(not (relation_strengths or value_phase or relation_probe_root or coverage_probe),
+                "GT ablation must use its own paired evaluation modes")
     if diagnostics_enabled:
-        require(args.diagnostic_cache is not None, "Relation replay requires --diagnostic-cache")
+        require(gt_probe or args.diagnostic_cache is not None, "Relation replay requires --diagnostic-cache")
         require(len(set(relation_strengths)) == len(relation_strengths)
                 and all(np.isfinite(value) and value > 0 for value in relation_strengths),
                 "Relation strengths must be finite, positive, and distinct")
@@ -505,7 +598,7 @@ def run(args, status):
             "Selection-only model must not have residual heads")
     require(model.decoder.num_queries == NUM_QUERIES and model.decoder.num_layers == 6
             and model.decoder.eval_idx == 5, "Expected 300 queries and all six decoder layers")
-    require(not getattr(model, "requires_gt", False), "GT-guided selection is not allowed")
+    require(not getattr(model, "requires_gt", False), "Native checkpoint must not require GT")
 
     checkpoint = torch.load(args.checkpoint.resolve(strict=True), map_location="cpu", weights_only=False)
     model.load_state_dict(checkpoint["ema"]["module"], strict=True)
@@ -539,13 +632,22 @@ def run(args, status):
                         "AP_points and differences_in_points are multiplied by 100.",
         "coco_stat_names": list(COCO_STAT_NAMES), "modes": {},
     }
-    if diagnostics_enabled:
+    if diagnostics_enabled and not gt_probe:
         summary["evaluation"].update(
             relation_strengths=relation_strengths,
             relation_rule="base - lambda * max p(i->j), j in selected valid neighbors",
             relation_source="unchanged frozen frontend relation_logits",
             diagnostic_gt_source=str(args.diagnostic_cache.resolve()),
             gt_used_for_selection=False, optimizer_updates=0)
+    if gt_probe:
+        summary["evaluation"].update(
+            gt_selector_ablation=True, gt_used_for_selection="per-mode; both gt_* modes use validation GT",
+            gt_source="current validation batch targets; XYXY resized pixels converted to normalized CXCYWH",
+            optimizer_updates=0, pool_size=1200, max_exchanges=40,
+            selector_source="experiment/g5-gt-query-ap31.2402@413c0a9 tools/gt_query_selection.py",
+            objective="sum_g max_i (1[q_ig>=0.5] + 0.01/max(1,G)*q_ig); q=IoU or IoU*class_match",
+            exchange_rule="only original slots removable; added candidates never removed; later original slot dropped on ties",
+            inference_scope="fixed-checkpoint GT oracle evaluation, no training or distillation")
     if value_phase:
         require(args.value_dir is not None, "--value-phase requires --value-dir")
         summary["evaluation"].update(value_phase=value_phase, value_dir=str(args.value_dir.resolve()),
@@ -563,7 +665,7 @@ def run(args, status):
         summary["evaluation"].update(
             native_base_scores_preserved=True,
             relation_source="fixed revised-supervision relation head from job 21362",
-            coverage_objective="distinct nearest-GT ownership at IoU >= 0.5, no GT classes",
+            coverage_objective="Per-mode coverage_target and coverage_calibration specify the GT label/statistic definition; no GT used in selection",
             relation_rule="trusted redundant removals; predicted coverage gain in the same remainder",
             value_head_parameters=1153,
             validation_used_for_policy_selection=False)
@@ -594,13 +696,20 @@ def run(args, status):
     if relation_probe_root:
         modes.extend((f"relation_probe_{group}", False, f"probe_{group}")
                      for group in ("original", "old_supervision", "revised_supervision"))
+    if gt_probe:
+        modes = [("original_top300", True, None), ("gt_geometry", True, "gt_geometry"),
+                 ("gt_class_aware", True, "gt_class_aware")]
     for mode, force_original, strength in modes:
         model.query_force_original_selection = force_original
-        audit = SelectionAudit(mode, retain_indices=diagnostics_enabled)
+        audit = SelectionAudit(mode, retain_indices=diagnostics_enabled, capture_gt=gt_probe)
         audited_loader.audit = audit
         hooks = []
         override = None
-        if isinstance(strength, str) and strength.startswith("coverage_"):
+        if isinstance(strength, str) and strength.startswith("gt_"):
+            override = GTSelectionOverride(audit, args.output_dir / "candidate_cache",
+                                           class_aware=strength == "gt_class_aware")
+            hooks.append(model.frontend.register_forward_hook(override))
+        elif isinstance(strength, str) and strength.startswith("coverage_"):
             head_directory = (coverage_value_root / strength.removeprefix("coverage_")
                               if coverage_value_root else coverage_value_dir)
             override = CoverageValueOverride(strength, head_directory, model, device)
@@ -615,8 +724,8 @@ def run(args, status):
         elif strength is not None:
             override = RelationOverride(strength)
             hooks.append(model.frontend.register_forward_hook(override))
-        if diagnostics_enabled and force_original:
-            cache = RelationPoolCache(audit, args.diagnostic_cache,
+        if diagnostics_enabled and mode == "original_top300":
+            cache = RelationPoolCache(audit, None if gt_probe else args.diagnostic_cache,
                                       args.output_dir / "candidate_cache")
             hooks.append(model.frontend.register_forward_hook(cache))
         hooks.append(model.frontend.register_forward_hook(audit))
@@ -668,9 +777,13 @@ def run(args, status):
             "selection_checks": {"original_top300_pool_prefix": True,
                                  "content_and_references_unchanged": True,
                                  "zero_residuals": True,
-                                 "original_mode_ids_match": True if force_original else None},
+                                 "original_mode_ids_match": True if mode == "original_top300" else None},
             "native_evaluation_arrays": native_arrays,
         }
+        if gt_probe:
+            result.update(gt_used_for_selection=isinstance(override, GTSelectionOverride),
+                          candidate_pool_and_gt_match_original=True,
+                          oracle_evaluation=isinstance(override, GTSelectionOverride))
         if override is not None:
             result["selection_variant"] = strength
             if not isinstance(strength, str):
@@ -682,7 +795,11 @@ def run(args, status):
             if isinstance(override, CoverageValueOverride):
                 result.update(policy=override.policy, gate=override.gate,
                               value_head=str(override.head_path), relation_head=str(override.relation_path),
-                              native_base_scores_preserved=True)
+                              native_base_scores_preserved=True,
+                              coverage_target=override.protocol.get("coverage_target", "owner"),
+                              coverage_calibration=override.protocol.get("calibration_coverage", "owner"),
+                              score_activation=override.protocol.get("score_activation", "sigmoid"),
+                              gt_used_for_selection=False)
         write_json(mode_dir / "per_image_replacements.json", audit.records)
         write_json(mode_dir / "metrics.json", result)
         summary["modes"][mode] = result
@@ -742,6 +859,8 @@ def main():
                         help="Directory containing pair_control and direct_marginal coverage heads")
     parser.add_argument("--coverage-value-groups", nargs="+", default=["pair_control", "direct_marginal"],
                         help="Named head subdirectories under --coverage-value-root")
+    parser.add_argument("--gt-selector-ablation", action="store_true",
+                        help="Explicit GT oracle: native Top300, geometry-only and class-aware GT swaps (max40)")
     args = parser.parse_args()
     parser.error("--num-workers must be nonnegative") if args.num_workers < 0 else None
     args.output_dir.mkdir(parents=True, exist_ok=True)
