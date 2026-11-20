@@ -110,12 +110,36 @@ def representative_set_selection(scores, boxes, selected, num_queries=300, stren
     return selected_new, penalty
 
 
+class QueryConditionedContentHead(nn.Module):
+    """Use selected query content to gate its boundary evidence."""
+
+    def __init__(self, evidence_dim, hidden_dim):
+        super().__init__()
+        # Match the unconditional head's construction order and RNG stream.
+        self.evidence_norm = nn.LayerNorm(evidence_dim)
+        self.input_projection = nn.Linear(evidence_dim, 32)
+        self.activation = nn.GELU()
+        self.output_projection = nn.Linear(32, hidden_dim)
+        nn.init.zeros_(self.output_projection.weight)
+        nn.init.zeros_(self.output_projection.bias)
+        self.query_norm = nn.LayerNorm(hidden_dim)
+        self.query_gate = nn.Linear(hidden_dim, 32)
+        nn.init.zeros_(self.query_gate.weight)
+        nn.init.zeros_(self.query_gate.bias)
+
+    def forward(self, evidence_flat, query):
+        hidden = self.activation(self.input_projection(self.evidence_norm(evidence_flat)))
+        gate = 2 * self.query_gate(self.query_norm(query)).sigmoid()
+        return self.output_projection(hidden * gate)
+
+
 class BoundaryScoreFrontEnd(nn.Module):
     """Score a native Top-1200 pool while preserving original query values.
 
     Four 3x3 boundary bands use stride-8 evidence and +/-4 input pixels.
     The existing class head reads a zero-initialized boundary residual only
-    for scoring. The decoder receives detached original memory and boxes.
+    for scoring. An optional independent head adds selected boundary evidence
+    to detached decoder content; initial boxes remain detached and unchanged.
     """
 
     num_queries = 300
@@ -125,7 +149,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         self, hidden_dim=256, num_classes=10, pool_size=1200,
         evidence_dim=32, along=3, normal=3, use_boundary_score=True,
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
-        query_conditioned=False,
+        query_conditioned=False, use_query_content=False, content_query_conditioned=False,
+        detach_content_evidence=True,
     ):
         super().__init__()
         if pool_size < self.num_queries:
@@ -137,6 +162,8 @@ class BoundaryScoreFrontEnd(nn.Module):
             raise ValueError("Penalty must be nonnegative and IoU threshold must be in [0,1)")
         if selection_mode not in ('retained', 'representative'):
             raise ValueError("selection_mode must be retained or representative")
+        if content_query_conditioned and not use_query_content:
+            raise ValueError("content_query_conditioned requires use_query_content=True")
         self.hidden_dim = hidden_dim
         self.num_classes = num_classes
         self.pool_size = pool_size
@@ -145,13 +172,18 @@ class BoundaryScoreFrontEnd(nn.Module):
         self.normal = normal
         self.use_boundary_score = use_boundary_score
         self.query_conditioned = query_conditioned
+        self.content_query_conditioned = bool(content_query_conditioned)
+        self.detach_content_evidence = bool(detach_content_evidence)
+        self.content_enabled = use_query_content
         self.selection_penalty = float(selection_penalty)
         self.selection_iou_threshold = float(selection_iou_threshold)
         self.selection_mode = selection_mode
         self.projection = self.boundary_encoder = self.fusion = self.delta_projection = None
         self.query_gate = None
-        if use_boundary_score:
+        self.content_head = None
+        if use_boundary_score or use_query_content:
             self.projection = nn.Conv2d(hidden_dim, evidence_dim, 1)
+        if use_boundary_score:
             self.boundary_encoder = nn.Linear(4 * normal * evidence_dim, evidence_dim)
             self.fusion = nn.Sequential(nn.LayerNorm(evidence_dim), nn.GELU())
             self.delta_projection = nn.Linear(evidence_dim, hidden_dim)
@@ -162,6 +194,17 @@ class BoundaryScoreFrontEnd(nn.Module):
                 self.query_gate = nn.Linear(hidden_dim, evidence_dim)
                 nn.init.zeros_(self.query_gate.weight)
                 nn.init.zeros_(self.query_gate.bias)
+        if use_query_content:
+            content_dim = 4 * normal * evidence_dim
+            if content_query_conditioned:
+                self.content_head = QueryConditionedContentHead(content_dim, hidden_dim)
+            else:
+                self.content_head = nn.Sequential(
+                    nn.LayerNorm(content_dim), nn.Linear(content_dim, 32),
+                    nn.GELU(), nn.Linear(32, hidden_dim),
+                )
+                nn.init.zeros_(self.content_head[-1].weight)
+                nn.init.zeros_(self.content_head[-1].bias)
         self.register_buffer("tangent_positions", torch.linspace(-.5, .5, along) if along > 1
                              else torch.zeros(1), persistent=False)
         self.register_buffer("normal_offsets", torch.linspace(-4., 4., normal) if normal > 1
@@ -178,6 +221,11 @@ class BoundaryScoreFrontEnd(nn.Module):
         return torch.cat((original, remaining), dim=1)
 
     def _boundary_evidence(self, feature, boxes, image_size, pool_memory=None):
+        """Preserve the original encoded-evidence interface."""
+        evidence = self._structured_boundary_evidence(feature, boxes, image_size, pool_memory)
+        return self.boundary_encoder(evidence.flatten(2))
+
+    def _structured_boundary_evidence(self, feature, boxes, image_size, pool_memory=None):
         height, width = image_size
         cx, cy, bw, bh = [value[..., None, None] for value in boxes.unbind(-1)]
         tangent = self.tangent_positions.to(boxes.dtype)[None, None, :, None]
@@ -204,7 +252,7 @@ class BoundaryScoreFrontEnd(nn.Module):
                 raise ValueError("Candidate memory is required for query-conditioned boundary evidence")
             gate = 2 * self.query_gate(pool_memory.detach()).sigmoid()
             evidence = evidence * gate[:, :, None, None, :]
-        return self.boundary_encoder(evidence.flatten(2))
+        return evidence
 
     def forward(self, memory, logits, anchors_unact, feature, bbox_head, score_head, spatial_shapes):
         if memory.shape[1] < self.num_queries:
@@ -218,9 +266,13 @@ class BoundaryScoreFrontEnd(nn.Module):
         anchors_unact = anchors_unact.expand(memory.shape[0], -1, -1)
         coarse_unact = bbox_head(pool_memory) + _gather(anchors_unact, ids)
         boxes = coarse_unact.sigmoid()
-        if self.use_boundary_score:
+        structured_evidence = None
+        if self.use_boundary_score or self.content_head is not None:
             image_size = (feature.shape[-2] * self.feature_stride, feature.shape[-1] * self.feature_stride)
-            evidence = self._boundary_evidence(feature, boxes.detach(), image_size, pool_memory=pool_memory)
+            structured_evidence = self._structured_boundary_evidence(
+                feature, boxes.detach(), image_size, pool_memory=pool_memory)
+        if self.use_boundary_score:
+            evidence = self.boundary_encoder(structured_evidence.flatten(2))
             boundary_delta = self.delta_projection(self.fusion(evidence))
             # Preserve the original logits exactly at zero initialization.
             pool_logits = base_logits + F.linear(boundary_delta, score_head.weight, bias=None)
@@ -242,8 +294,22 @@ class BoundaryScoreFrontEnd(nn.Module):
             "selected_local": selected, "boundary_delta": boundary_delta,
             "selection_penalty": penalty, "selection_scores": scores.detach().float() - penalty,
         }
+        content = _gather(pool_memory, selected).detach()
+        if self.content_head is not None:
+            selected_evidence = _gather(structured_evidence.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.normal, self.evidence_dim)
+            if self.detach_content_evidence:
+                selected_evidence = selected_evidence.detach()
+            if not self.content_enabled:
+                content_delta = torch.zeros_like(content)
+            elif self.content_query_conditioned:
+                content_delta = self.content_head(selected_evidence.flatten(2), content)
+            else:
+                content_delta = self.content_head(selected_evidence.flatten(2))
+            content = content + content_delta
+            pool.update(content_delta=content_delta, selected_evidence=selected_evidence)
         return {
-            "content": _gather(pool_memory, selected).detach(),
+            "content": content,
             "boxes_unact": _gather(coarse_unact, selected).detach(),
             "enc_logits": pool_logits, "enc_boxes": boxes, "pool": pool,
         }
@@ -262,7 +328,8 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
         use_log_prior=True, query_fusion="concat", query_pool_size=1200,
         query_evidence_dim=32, query_along=3, query_normal=3, use_boundary_score=True,
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
-        query_conditioned=False,
+        query_conditioned=False, use_query_content=False, content_query_conditioned=False,
+        detach_content_evidence=True,
     ):
         if decoder.num_queries != 300 or decoder.num_layers != 6:
             raise ValueError('Boundary score requires the six-layer, 300-query G5 decoder')
@@ -275,6 +342,7 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             normal_points=normal_points, normal_kernel_size=normal_kernel_size,
             use_log_prior=use_log_prior, query_fusion=query_fusion,
         )
+        self.detach_content_evidence = bool(detach_content_evidence)
         self.frontend = BoundaryScoreFrontEnd(
             hidden_dim=decoder.hidden_dim, num_classes=decoder.num_classes,
             pool_size=query_pool_size, evidence_dim=query_evidence_dim,
@@ -282,6 +350,9 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             selection_penalty=selection_penalty, selection_iou_threshold=selection_iou_threshold,
             selection_mode=selection_mode,
             query_conditioned=query_conditioned,
+            use_query_content=use_query_content,
+            content_query_conditioned=content_query_conditioned,
+            detach_content_evidence=self.detach_content_evidence,
         )
 
     def forward(self, images, targets=None):
