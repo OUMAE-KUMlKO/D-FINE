@@ -93,8 +93,27 @@ def compare_runs(initials, statuses, records):
     return result
 
 
-def prepare(output):
+def ablation_gate(report):
+    checks = ('passed', 'enabled_matches_checkpoint', 'all_selected_indices_equal',
+              'all_reference_boxes_equal', 'all_candidate_logits_equal')
+    reasons = [key + ' is not true' for key in checks if report.get(key) is not True]
+    delta = {key: report.get('enabled_minus_disabled', {}).get(key)
+             for key in ('AP', 'AP50', 'AP75', 'APs')}
+    finite = all(isinstance(value, (int, float)) and math.isfinite(value)
+                 for value in delta.values())
+    if not finite:
+        reasons.append('expected four finite metric changes')
+    elif not (delta['AP'] > 0 and (delta['AP75'] > 0 or delta['APs'] > 0)):
+        reasons.append('content must improve AP and at least one of AP75 or APs')
+    return dict(run_seed_repeat=not reasons,
+                reason='; '.join(reasons) if reasons else 'audited positive content effect',
+                delta_percentage_points=delta if finite else None)
+
+
+def prepare(output, seed=0):
     from tools.prepare_query_content_run import prepare as prepare_base
+    if not isinstance(seed, int) or not 0 <= seed < 2**32:
+        raise ValueError('seed must be an integer between 0 and 2**32-1')
     if not CHECKPOINT.is_file():
         raise FileNotFoundError(CHECKPOINT)
     prepare_base(output)
@@ -120,7 +139,7 @@ def prepare(output):
         checkpoint=str(CHECKPOINT), checkpoint_weights='ema.module',
         initialization='specified G5 EMA only; freshly initialized frontend and content head; fresh optimizer/scaler/EMA',
         groups_in_order=list(GROUPS), modes={name: 'frontend_joint' for name in GROUPS},
-        epochs_per_group=5, total_batch_size=16, seed=0, model_init_seed=0,
+        epochs_per_group=5, total_batch_size=16, seed=seed, model_init_seed=seed,
         max_simultaneous_gpus=8, pinned_nodes=[],
         content_supervision={name: 'all' for name in GROUPS},
         content_query_conditioned=dict(zip(GROUPS, (False, True))),
@@ -147,11 +166,21 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     pack = commands.add_parser('prepare')
     pack.add_argument('--output-dir', required=True, type=Path)
+    pack.add_argument('--seed', type=int, default=0)
     compare = commands.add_parser('compare')
     compare.add_argument('--experiment-root', required=True, type=Path)
+    gate = commands.add_parser('ablation-gate')
+    gate.add_argument('--ablation-report', required=True, type=Path)
+    gate.add_argument('--output-file', required=True, type=Path)
     args = parser.parse_args()
     if args.command == 'prepare':
-        prepare(args.output_dir.resolve())
+        prepare(args.output_dir.resolve(), seed=args.seed)
+    elif args.command == 'ablation-gate':
+        result = ablation_gate(json.loads(args.ablation_report.read_text()))
+        args.output_file.parent.mkdir(parents=True, exist_ok=True)
+        args.output_file.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')
+        print(json.dumps(result, allow_nan=False), flush=True)
+        sys.exit(0 if result['run_seed_repeat'] else 3)
     else:
         initials, statuses, records = {}, {}, {}
         for name in GROUPS:

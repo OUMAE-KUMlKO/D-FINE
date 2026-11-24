@@ -71,6 +71,12 @@ class FrozenG5ExperimentTest(unittest.TestCase):
         self.assertEqual(base, original)
 
     def test_prepare_writes_explicit_aliases_and_pure_g5_manifest(self):
+        self._prepare_and_check(seed=0)
+
+    def test_prepare_seed_one_updates_data_and_model_seed(self):
+        self._prepare_and_check(seed=1)
+
+    def _prepare_and_check(self, seed):
         base = dict(DFINEBoundaryScore=dict(query_conditioned=False, selection_penalty=0.),
                     train_dataloader=dict(total_batch_size=16), HGNetv2=dict(pretrained=False))
 
@@ -97,7 +103,7 @@ class FrozenG5ExperimentTest(unittest.TestCase):
             output = Path(directory) / 'experiment'
             with patch('tools.prepare_query_content_run.prepare', side_effect=prepare_base), \
                     patch.object(experiment, 'ROOT', root), patch.object(experiment, 'CHECKPOINT', checkpoint):
-                experiment.prepare(output)
+                experiment.prepare(output, **({'seed': seed} if seed else {}))
             configs = {name: yaml.safe_load((output / f'source/configs/{name}.yml').read_text())
                        for name in GROUPS + ('c_control', 'query_content')}
             for alias, group in zip(('c_control', 'query_content'), GROUPS):
@@ -109,6 +115,8 @@ class FrozenG5ExperimentTest(unittest.TestCase):
             self.assertEqual(manifest['checkpoint_weights'], 'ema.module')
             self.assertEqual(manifest['epochs_per_group'], 5)
             self.assertEqual(manifest['groups_in_order'], list(GROUPS))
+            self.assertEqual(manifest['seed'], seed)
+            self.assertEqual(manifest['model_init_seed'], seed)
             self.assertEqual(manifest['initialization'], 'specified G5 EMA only; freshly initialized frontend and content head; fresh optimizer/scaler/EMA')
             self.assertEqual(manifest['preflight']['control_config'], 'configs/c_frontend.yml')
             self.assertEqual(manifest['preflight']['image_size'], 800)
@@ -120,6 +128,34 @@ class FrozenG5ExperimentTest(unittest.TestCase):
             for relative in EXTRAS:
                 self.assertIn(relative, manifest['overlay'])
                 self.assertTrue((output / 'source' / relative).is_file())
+
+    def test_slurm_passes_manifest_seed_to_preflight_and_training(self):
+        script = (Path(__file__).resolve().parents[1] /
+                  'slurm_files/run_frozen_g5_frontend.slurm').read_text()
+        self.assertIn('["seed"]', script)
+        self.assertEqual(script.count('--seed "$RUN_SEED"'), 2)
+        self.assertIn('PYTHONHASHSEED="$RUN_SEED"', script)
+
+    def test_ablation_gate_allows_only_audited_positive_content_effect(self):
+        report = dict(passed=True, enabled_matches_checkpoint=True,
+                      all_selected_indices_equal=True, all_reference_boxes_equal=True,
+                      all_candidate_logits_equal=True,
+                      enabled_minus_disabled=dict(AP=.1, AP50=.2, AP75=.1, APs=.05))
+        self.assertTrue(experiment.ablation_gate(report)['run_seed_repeat'])
+        for key in ('passed', 'enabled_matches_checkpoint', 'all_selected_indices_equal',
+                    'all_reference_boxes_equal', 'all_candidate_logits_equal'):
+            with self.subTest(key=key):
+                changed = copy.deepcopy(report)
+                changed[key] = False
+                self.assertFalse(experiment.ablation_gate(changed)['run_seed_repeat'])
+        for values in (dict(AP=0), dict(AP=-.1), dict(AP75=0, APs=0),
+                       dict(AP50=float('nan')), dict(AP75=None)):
+            with self.subTest(values=values):
+                changed = copy.deepcopy(report)
+                changed['enabled_minus_disabled'].update(values)
+                decision = experiment.ablation_gate(changed)
+                self.assertFalse(decision['run_seed_repeat'])
+                json.dumps(decision, allow_nan=False)
 
     def test_comparison_reports_last_and_best_ema_against_actual_initials(self):
         initials, statuses, records = self.inputs()

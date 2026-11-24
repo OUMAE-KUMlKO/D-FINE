@@ -29,9 +29,9 @@ def run(args, report):
     device = torch.device('cuda:0')
     torch.cuda.set_device(device)
     torch.set_num_threads(4)
-    random.seed(0)
-    np.random.seed(0)
-    torch.manual_seed(0)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
     torch.backends.cudnn.benchmark = False
     cfg = YAMLConfig(args.config, train_dataloader={
         'total_batch_size': 2, 'num_workers': 0, 'shuffle': False, 'drop_last': True})
@@ -53,7 +53,7 @@ def run(args, report):
         model_cfg = YAMLConfig(path) if name == 'c_frontend' else cfg
         model_cfg.yaml_cfg['HGNetv2']['pretrained'] = False
         with torch.random.fork_rng(devices=[]):
-            torch.random.default_generator.manual_seed(0)
+            torch.random.default_generator.manual_seed(args.seed)
             model = model_cfg.model
         loaded = load_g5_checkpoint(model, args.checkpoint)
         freeze_g5_model(model)
@@ -192,8 +192,12 @@ def main():
     parser.add_argument('--control-config', required=True)
     parser.add_argument('--checkpoint', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args()
-    report = dict(passed=False, checkpoint=args.checkpoint, initialization='G5 EMA only; fresh frontend')
+    if not 0 <= args.seed < 2**32:
+        parser.error('seed must be between 0 and 2**32-1')
+    report = dict(passed=False, checkpoint=args.checkpoint, seed=args.seed,
+                  model_init_seed=args.seed, initialization='G5 EMA only; fresh frontend')
     try:
         run(args, report)
     except Exception as error:

@@ -113,8 +113,10 @@ def representative_set_selection(scores, boxes, selected, num_queries=300, stren
 class QueryConditionedContentHead(nn.Module):
     """Use selected query content to gate its boundary evidence."""
 
-    def __init__(self, evidence_dim, hidden_dim):
+    def __init__(self, evidence_dim, hidden_dim, spatial_dim=0, spatial_residual=False):
         super().__init__()
+        if spatial_residual and not spatial_dim:
+            raise ValueError('Spatial residual requires spatial evidence')
         # Match the unconditional head's construction order and RNG stream.
         self.evidence_norm = nn.LayerNorm(evidence_dim)
         self.input_projection = nn.Linear(evidence_dim, 32)
@@ -126,11 +128,31 @@ class QueryConditionedContentHead(nn.Module):
         self.query_gate = nn.Linear(hidden_dim, 32)
         nn.init.zeros_(self.query_gate.weight)
         nn.init.zeros_(self.query_gate.bias)
+        self.spatial_projection = None
+        if spatial_dim:
+            self.spatial_projection = nn.Linear(spatial_dim, 32, bias=False)
+            nn.init.zeros_(self.spatial_projection.weight)
+        self.spatial_residual_projection = None
+        if spatial_residual:
+            self.spatial_residual_projection = nn.Linear(32, hidden_dim, bias=False)
+            nn.init.zeros_(self.spatial_residual_projection.weight)
 
-    def forward(self, evidence_flat, query):
-        hidden = self.activation(self.input_projection(self.evidence_norm(evidence_flat)))
+    def forward(self, evidence_flat, query, spatial_flat=None):
+        hidden = self.input_projection(self.evidence_norm(evidence_flat))
+        base = hidden
+        if self.spatial_projection is not None:
+            if spatial_flat is None:
+                raise ValueError('Spatial content projection requires spatial evidence')
+            spatial = F.layer_norm(spatial_flat, (self.spatial_projection.in_features,))
+            hidden = hidden + self.spatial_projection(spatial)
+        hidden = self.activation(hidden)
         gate = 2 * self.query_gate(self.query_norm(query)).sigmoid()
-        return self.output_projection(hidden * gate)
+        content = self.output_projection(hidden * gate)
+        if self.spatial_residual_projection is not None:
+            # Keep the trained full head; the added spatial increment bypasses its gate.
+            delta = hidden - F.gelu(base, approximate=self.activation.approximate)
+            content = content + self.spatial_residual_projection(delta)
+        return content
 
 
 class BoundaryScoreFrontEnd(nn.Module):
@@ -150,7 +172,7 @@ class BoundaryScoreFrontEnd(nn.Module):
         evidence_dim=32, along=3, normal=3, use_boundary_score=True,
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
         query_conditioned=False, use_query_content=False, content_query_conditioned=False,
-        detach_content_evidence=True,
+        detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
     ):
         super().__init__()
         if pool_size < self.num_queries:
@@ -164,6 +186,13 @@ class BoundaryScoreFrontEnd(nn.Module):
             raise ValueError("selection_mode must be retained or representative")
         if content_query_conditioned and not use_query_content:
             raise ValueError("content_query_conditioned requires use_query_content=True")
+        if content_spatial_mode not in ('none', 'mean', 'centered'):
+            raise ValueError('content_spatial_mode must be none, mean or centered')
+        if content_spatial_mode != 'none' and (
+                not use_query_content or not content_query_conditioned or query_conditioned):
+            raise ValueError('Spatial content requires a conditioned content head and unconditioned scoring')
+        if content_spatial_residual and content_spatial_mode != 'centered':
+            raise ValueError('Spatial residual requires content_spatial_mode=centered')
         self.hidden_dim = hidden_dim
         self.num_classes = num_classes
         self.pool_size = pool_size
@@ -174,6 +203,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         self.query_conditioned = query_conditioned
         self.content_query_conditioned = bool(content_query_conditioned)
         self.detach_content_evidence = bool(detach_content_evidence)
+        self.content_spatial_mode = content_spatial_mode
+        self.content_spatial_residual = bool(content_spatial_residual)
         self.content_enabled = use_query_content
         self.selection_penalty = float(selection_penalty)
         self.selection_iou_threshold = float(selection_iou_threshold)
@@ -197,7 +228,9 @@ class BoundaryScoreFrontEnd(nn.Module):
         if use_query_content:
             content_dim = 4 * normal * evidence_dim
             if content_query_conditioned:
-                self.content_head = QueryConditionedContentHead(content_dim, hidden_dim)
+                spatial_dim = content_dim * along if content_spatial_mode != 'none' else 0
+                self.content_head = QueryConditionedContentHead(
+                    content_dim, hidden_dim, spatial_dim, spatial_residual=self.content_spatial_residual)
             else:
                 self.content_head = nn.Sequential(
                     nn.LayerNorm(content_dim), nn.Linear(content_dim, 32),
@@ -225,7 +258,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         evidence = self._structured_boundary_evidence(feature, boxes, image_size, pool_memory)
         return self.boundary_encoder(evidence.flatten(2))
 
-    def _structured_boundary_evidence(self, feature, boxes, image_size, pool_memory=None):
+    def _structured_boundary_evidence(self, feature, boxes, image_size, pool_memory=None,
+                                      return_samples=False):
         height, width = image_size
         cx, cy, bw, bh = [value[..., None, None] for value in boxes.unbind(-1)]
         tangent = self.tangent_positions.to(boxes.dtype)[None, None, :, None]
@@ -252,7 +286,7 @@ class BoundaryScoreFrontEnd(nn.Module):
                 raise ValueError("Candidate memory is required for query-conditioned boundary evidence")
             gate = 2 * self.query_gate(pool_memory.detach()).sigmoid()
             evidence = evidence * gate[:, :, None, None, :]
-        return evidence
+        return (evidence, sampled, valid) if return_samples else evidence
 
     def forward(self, memory, logits, anchors_unact, feature, bbox_head, score_head, spatial_shapes):
         if memory.shape[1] < self.num_queries:
@@ -267,10 +301,15 @@ class BoundaryScoreFrontEnd(nn.Module):
         coarse_unact = bbox_head(pool_memory) + _gather(anchors_unact, ids)
         boxes = coarse_unact.sigmoid()
         structured_evidence = None
+        spatial_samples = spatial_valid = None
         if self.use_boundary_score or self.content_head is not None:
             image_size = (feature.shape[-2] * self.feature_stride, feature.shape[-1] * self.feature_stride)
-            structured_evidence = self._structured_boundary_evidence(
-                feature, boxes.detach(), image_size, pool_memory=pool_memory)
+            if self.content_spatial_mode == 'none':
+                structured_evidence = self._structured_boundary_evidence(
+                    feature, boxes.detach(), image_size, pool_memory=pool_memory)
+            else:
+                structured_evidence, spatial_samples, spatial_valid = self._structured_boundary_evidence(
+                    feature, boxes.detach(), image_size, pool_memory=pool_memory, return_samples=True)
         if self.use_boundary_score:
             evidence = self.boundary_encoder(structured_evidence.flatten(2))
             boundary_delta = self.delta_projection(self.fusion(evidence))
@@ -298,16 +337,30 @@ class BoundaryScoreFrontEnd(nn.Module):
         if self.content_head is not None:
             selected_evidence = _gather(structured_evidence.flatten(2), selected).reshape(
                 memory.shape[0], self.num_queries, 4, self.normal, self.evidence_dim)
+            selected_spatial = None
+            if self.content_spatial_mode == 'mean':
+                selected_spatial = selected_evidence.unsqueeze(3).expand(
+                    -1, -1, -1, self.along, -1, -1).flatten(2)
+            elif self.content_spatial_mode == 'centered':
+                samples = _gather(spatial_samples.flatten(2), selected).reshape(
+                    memory.shape[0], self.num_queries, 4, self.along, self.normal, self.evidence_dim)
+                valid = _gather(spatial_valid.flatten(2), selected).reshape(
+                    memory.shape[0], self.num_queries, 4, self.along, self.normal)
+                selected_spatial = ((samples - selected_evidence.unsqueeze(3)) * valid[..., None]).flatten(2)
             if self.detach_content_evidence:
                 selected_evidence = selected_evidence.detach()
+                if selected_spatial is not None:
+                    selected_spatial = selected_spatial.detach()
             if not self.content_enabled:
                 content_delta = torch.zeros_like(content)
             elif self.content_query_conditioned:
-                content_delta = self.content_head(selected_evidence.flatten(2), content)
+                content_delta = self.content_head(selected_evidence.flatten(2), content, selected_spatial)
             else:
                 content_delta = self.content_head(selected_evidence.flatten(2))
             content = content + content_delta
             pool.update(content_delta=content_delta, selected_evidence=selected_evidence)
+            if selected_spatial is not None:
+                pool['content_spatial_evidence'] = selected_spatial
         return {
             "content": content,
             "boxes_unact": _gather(coarse_unact, selected).detach(),
@@ -329,7 +382,7 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
         query_evidence_dim=32, query_along=3, query_normal=3, use_boundary_score=True,
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
         query_conditioned=False, use_query_content=False, content_query_conditioned=False,
-        detach_content_evidence=True,
+        detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
     ):
         if decoder.num_queries != 300 or decoder.num_layers != 6:
             raise ValueError('Boundary score requires the six-layer, 300-query G5 decoder')
@@ -353,6 +406,8 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             use_query_content=use_query_content,
             content_query_conditioned=content_query_conditioned,
             detach_content_evidence=self.detach_content_evidence,
+            content_spatial_mode=content_spatial_mode,
+            content_spatial_residual=content_spatial_residual,
         )
 
     def forward(self, images, targets=None):
