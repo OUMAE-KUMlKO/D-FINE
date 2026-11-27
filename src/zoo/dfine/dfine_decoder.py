@@ -122,6 +122,8 @@ class MSDeformableAttention(nn.Module):
         reference_points: torch.Tensor,
         value: torch.Tensor,
         value_spatial_shapes: List[int],
+        first_sampling_offsets=None,
+        first_sampling_observer=None,
     ):
         """
         Args:
@@ -171,9 +173,24 @@ class MSDeformableAttention(nn.Module):
                 )
             )
 
+        original_locations = sampling_locations
+        if first_sampling_offsets is not None:
+            expected_shape = (bs, Len_q, self.num_heads, self.num_points_list[0], 2)
+            if reference_points.shape[-1] != 4 or first_sampling_offsets.shape != expected_shape:
+                raise ValueError('First sampling offsets must match [B,Q,heads,first-level-points,2] with box references')
+            first_points = self.num_points_list[0]
+            sampling_locations = torch.cat((
+                sampling_locations[..., :first_points, :] + first_sampling_offsets,
+                sampling_locations[..., first_points:, :],
+            ), dim=-2)
         output = self.ms_deformable_attn_core(
             value, value_spatial_shapes, sampling_locations, attention_weights, self.num_points_list
         )
+        if first_sampling_observer is not None:
+            first_sampling_observer('first_attention', {
+                'original_locations': original_locations, 'locations': sampling_locations,
+                'attention_weights': attention_weights, 'output': output,
+            })
 
         return output
 
@@ -231,7 +248,8 @@ class TransformerDecoderLayer(nn.Module):
         return self.linear2(self.dropout3(self.activation(self.linear1(tgt))))
 
     def forward(
-        self, target, reference_points, value, spatial_shapes, attn_mask=None, query_pos_embed=None
+        self, target, reference_points, value, spatial_shapes, attn_mask=None, query_pos_embed=None,
+        first_sampling_offsets=None, first_sampling_observer=None,
     ):
         # self attention
         q = k = self.with_pos_embed(target, query_pos_embed)
@@ -242,7 +260,9 @@ class TransformerDecoderLayer(nn.Module):
 
         # cross attention
         target2 = self.cross_attn(
-            self.with_pos_embed(target, query_pos_embed), reference_points, value, spatial_shapes
+            self.with_pos_embed(target, query_pos_embed), reference_points, value, spatial_shapes,
+            first_sampling_offsets=first_sampling_offsets,
+            first_sampling_observer=first_sampling_observer,
         )
 
         target = self.gateway(target, self.dropout2(target2))
@@ -389,6 +409,8 @@ class TransformerDecoder(nn.Module):
         query_refiner=None,
         distribution_refiner=None,
         query_refiner_trainable=False,
+        first_sampling_offsets=None,
+        first_sampling_observer=None,
     ):
         if query_refiner is not None and distribution_refiner is not None:
             raise ValueError("query_refiner and distribution_refiner cannot be used together")
@@ -408,6 +430,11 @@ class TransformerDecoder(nn.Module):
             project = self.project
 
         ref_points_detach = F.sigmoid(ref_points_unact)
+        num_denoising = dn_meta['dn_num_split'][0] if dn_meta else 0
+
+        def observe_attention(event, payload):
+            payload['num_denoising'] = num_denoising
+            first_sampling_observer(event, payload)
 
         for i, layer in enumerate(self.layers):
             ref_points_input = ref_points_detach.unsqueeze(2)
@@ -422,15 +449,22 @@ class TransformerDecoder(nn.Module):
                 output = F.interpolate(output, size=query_pos_embed.shape[-1])
                 output_detach = output.detach()
 
-            output = layer(
-                output, ref_points_input, value, spatial_shapes, attn_mask, query_pos_embed
-            )
+            sampling_kwargs = {}
+            if i == 0 and (first_sampling_offsets is not None or first_sampling_observer is not None):
+                sampling_kwargs = {
+                    'first_sampling_offsets': first_sampling_offsets,
+                    'first_sampling_observer': observe_attention if first_sampling_observer is not None else None,
+                }
+            output = layer(output, ref_points_input, value, spatial_shapes, attn_mask,
+                           query_pos_embed, **sampling_kwargs)
 
             if i == 0:
                 # Initial bounding box predictions with inverse sigmoid refinement
                 pre_bboxes = F.sigmoid(pre_bbox_head(output) + inverse_sigmoid(ref_points_detach))
                 pre_scores = score_head[0](output)
                 ref_points_initial = pre_bboxes.detach()
+                if first_sampling_observer is not None:
+                    first_sampling_observer('pre_boxes', {'boxes': pre_bboxes, 'num_denoising': num_denoising})
 
             if query_refiner is not None and i >= 1:
                 output = query_refiner(i, output, ref_points_detach, {
@@ -459,6 +493,11 @@ class TransformerDecoder(nn.Module):
                 inter_ref_bbox = distance2bbox(
                     ref_points_initial, integral(pred_corners, project), reg_scale
                 )
+
+            if first_sampling_observer is not None:
+                first_sampling_observer('layer_boxes', {
+                    'layer_index': i, 'boxes': inter_ref_bbox, 'num_denoising': num_denoising,
+                })
 
             if self.training or i == self.eval_idx:
                 scores = score_head[i](output)
@@ -886,6 +925,7 @@ class DFINETransformer(nn.Module):
         self, feats, targets=None, return_query=False, return_distribution=False,
         query_refiner=None, distribution_refiner=None,
         query_refiner_trainable=False, query_initializer=None,
+        first_sampling_provider=None, first_sampling_observer=None,
     ):
         if query_refiner is not None and distribution_refiner is not None:
             raise ValueError("query_refiner and distribution_refiner cannot be used together")
@@ -921,6 +961,12 @@ class DFINETransformer(nn.Module):
                 query_initializer=query_initializer,
             )
         )
+        first_sampling_offsets = first_sampling_provider() if first_sampling_provider is not None else None
+        if first_sampling_offsets is not None and dn_meta is not None:
+            n = dn_meta['dn_num_split'][0]
+            padding = first_sampling_offsets.new_zeros((first_sampling_offsets.shape[0], n,
+                                                       *first_sampling_offsets.shape[2:]))
+            first_sampling_offsets = torch.cat((padding, first_sampling_offsets), dim=1)
 
         # decoder
         decoder_outputs = self.decoder(
@@ -941,6 +987,8 @@ class DFINETransformer(nn.Module):
             query_refiner=query_refiner,
             distribution_refiner=distribution_refiner,
             query_refiner_trainable=query_refiner_trainable,
+            first_sampling_offsets=first_sampling_offsets,
+            first_sampling_observer=first_sampling_observer,
         )
         out_bboxes, out_logits, out_corners, out_refs, pre_bboxes, pre_logits = decoder_outputs[:6]
 

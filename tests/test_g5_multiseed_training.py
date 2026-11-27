@@ -82,7 +82,7 @@ class MultiSeedTrainingTests(unittest.TestCase):
         for mode in ('g5_pair', 'g5_pair_capacity'):
             runner().validate_training_protocol(mode, 'all', 20, 16, True, 20)
             for epochs, repeat, budget in ((3, True, 20), (20, True, 3),
-                                            (20, False, 20), (10, True, 10)):
+                                            (20, False, 20), (9, True, 9)):
                 with self.subTest(mode=mode, epochs=epochs, repeat=repeat, budget=budget), self.assertRaises(ValueError):
                     runner().validate_training_protocol(mode, 'all', epochs, 16, repeat, budget)
         from src.misc import dist_utils

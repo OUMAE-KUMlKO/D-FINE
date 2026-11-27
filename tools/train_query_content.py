@@ -24,18 +24,21 @@ else:
                                       scaled_step, write_json)
 
 CONTENT_PREFIX = 'frontend.content_head.'
+FIRST_SAMPLING_PREFIX = 'first_sampling_head.'
 FRONTEND_PREFIX = 'frontend.'
 EXPECTED_AP = 29.701146 / 100
 METRIC_TOLERANCE = 1e-5
 
 
-def load_c_checkpoint(model, path):
-    """Load every original C tensor; only the newly added content head may be absent."""
+def load_c_checkpoint(model, path, new_prefix=CONTENT_PREFIX):
+    """Load every original C tensor; only the explicitly selected new head may be absent."""
+    if new_prefix not in (CONTENT_PREFIX, FIRST_SAMPLING_PREFIX):
+        raise ValueError('Unsupported C initialization head prefix')
     checkpoint = torch.load(path, map_location='cpu')
     if not isinstance(checkpoint.get('ema'), dict) or 'module' not in checkpoint['ema']:
         raise ValueError('C initialization requires checkpoint[ema][module]')
     state, expected = checkpoint['ema']['module'], model.state_dict()
-    new_keys = {key for key in expected if key.startswith(CONTENT_PREFIX)}
+    new_keys = {key for key in expected if key.startswith(new_prefix)}
     old_frontend = {key for key in expected
                     if key.startswith('frontend.') and not key.startswith(CONTENT_PREFIX)}
     if not old_frontend or set(state) != set(expected) - new_keys:
@@ -104,7 +107,7 @@ def freeze_g5_model(model):
 
 def snapshot_frozen_g5(model):
     return {key: value.detach().cpu().clone() for key, value in model.state_dict().items()
-            if not key.startswith(FRONTEND_PREFIX)}
+            if not key.startswith((FRONTEND_PREFIX, FIRST_SAMPLING_PREFIX))}
 
 
 def assert_frozen_g5_unchanged(model, ema, reference):
@@ -167,6 +170,8 @@ def query_optimizer_groups(model):
         prefix = name.split('.')[0]
         if name.startswith(CONTENT_PREFIX):
             family, lr = 'content_head', 1e-3
+        elif name.startswith(FIRST_SAMPLING_PREFIX):
+            family, lr = 'first_sampling_head', 1e-3
         elif prefix == 'backbone':
             family, lr = prefix, 1e-5
         elif prefix in ('encoder', 'decoder', 'refiner'):
@@ -264,10 +269,10 @@ def validate_total_batch_size(total_batch_size):
 
 def validate_training_protocol(mode, supervision, epochs=None, total_batch_size=None,
                                multi_seed_repeat=False, multi_seed_epochs=3):
-    if multi_seed_epochs not in (3, 20):
-        raise ValueError('--multi-seed-epochs must be 3 or 20')
+    if multi_seed_epochs not in (3, 10, 20, 24):
+        raise ValueError('--multi-seed-epochs must be 3, 10, 20, or 24')
     if multi_seed_epochs != 3 and not multi_seed_repeat:
-        raise ValueError('--multi-seed-epochs 20 requires --multi-seed-repeat')
+        raise ValueError(f'--multi-seed-epochs {multi_seed_epochs} requires --multi-seed-repeat')
     if multi_seed_repeat and mode not in ('g5_pair', 'g5_pair_capacity'):
         raise ValueError('--multi-seed-repeat requires a G5 pair mode')
     if supervision == 'normal_only' and mode != 'frozen':
@@ -294,8 +299,14 @@ def validate_training_protocol(mode, supervision, epochs=None, total_batch_size=
             raise ValueError('G5 pair requires total batch size 16')
 
 
-def validate_amp_probe_options(mode, probe_steps, amp_init_scale, seed, multi_seed_repeat=False):
+def validate_amp_probe_options(mode, probe_steps, amp_init_scale, seed, multi_seed_repeat=False,
+                               first_sampling_probe=False):
     """Keep the bounded diagnostic controls unavailable to normal training modes."""
+    if first_sampling_probe:
+        if (mode != 'joint_probe' or probe_steps not in (None, 120) or amp_init_scale != 256
+                or seed != 0 or multi_seed_repeat):
+            raise ValueError('First-sampling probe requires joint_probe, 120 attempts, seed0 and AMP256')
+        return 120
     if multi_seed_repeat and mode not in ('g5_pair', 'g5_pair_capacity'):
         raise ValueError('--multi-seed-repeat requires a G5 pair mode')
     if mode in ('g5_pair', 'g5_pair_capacity'):
@@ -378,6 +389,8 @@ def capacity_train_steps(model, raw_model, criterion, train_loader, optimizer, s
         required = {'backbone', 'encoder', 'decoder', 'refiner', 'frontend'}
         if getattr(raw_model.frontend, 'content_head', None) is not None:
             required.add('content_head')
+        if getattr(raw_model, 'first_sampling_head', None) is not None:
+            required.add('first_sampling_head')
         if set(families) != required:
             raise RuntimeError(f'Capacity requires native trainable modules: {sorted(required)}; '
                                f'found {sorted(families)}')
@@ -465,15 +478,26 @@ def main():
                         help='train the score-only C control without a content head in G5 pair modes')
     parser.add_argument('--multi-seed-repeat', action='store_true',
                         help='run the trainable G5 repeat protocol for seed 0, 1, or 2')
-    parser.add_argument('--multi-seed-epochs', type=int, choices=(3, 20), default=3,
+    parser.add_argument('--multi-seed-epochs', type=int, choices=(3, 10, 20, 24), default=3,
                         help='fixed epoch budget for --multi-seed-repeat (default: 3)')
     parser.add_argument('--max-updates', type=int, default=300)
     parser.add_argument('--probe-steps', type=int, default=None,
                         help='joint_probe attempted updates, including skips (default: 120; max: 120)')
+    parser.add_argument('--first-sampling-probe', action='store_true',
+                        help='joint_probe: train only 120 attempts, preserve BN eval, evaluate/save the sampling model')
+    parser.add_argument('--first-sampling-training', action='store_true',
+                        help='train the sampling model with the fixed seed0/AMP256 24-epoch G5 pair protocol')
     parser.add_argument('--amp-init-scale', type=int, choices=(256, 512, 1024), default=1024,
                         help='512 is allowed for joint_probe; g5_pair modes require 256 or 512')
     parser.add_argument('--content-supervision', choices=('all', 'normal_only'), default='all')
     args = parser.parse_args()
+    if args.first_sampling_training and (
+            args.mode not in ('g5_pair', 'g5_pair_capacity') or args.g5_update != 'trainable'
+            or not args.multi_seed_repeat or args.multi_seed_epochs != 24
+            or args.seed != 0 or args.amp_init_scale != 256
+            or args.score_only_control or args.first_sampling_probe):
+        raise ValueError('First-sampling training requires trainable G5 pair, --multi-seed-repeat, '
+                         '24 epochs, seed0 and AMP256, without score-only-control or first-sampling-probe')
     validate_training_protocol(args.mode, args.content_supervision,
                                multi_seed_repeat=args.multi_seed_repeat,
                                multi_seed_epochs=args.multi_seed_epochs)
@@ -481,7 +505,7 @@ def main():
                              args.multi_seed_repeat)
     args.probe_steps = validate_amp_probe_options(args.mode, args.probe_steps,
                                                  args.amp_init_scale, args.seed,
-                                                 args.multi_seed_repeat)
+                                                 args.multi_seed_repeat, args.first_sampling_probe)
     from src.core import YAMLConfig
     from src.misc import dist_utils
     from src.optim.ema import ModelEMA
@@ -508,7 +532,7 @@ def main():
     if args.multi_seed_repeat:
         pair_info.update(multi_seed_repeat=True, training_seed=args.seed,
                          planned_epochs=args.multi_seed_epochs)
-        if args.multi_seed_epochs == 20:
+        if args.multi_seed_epochs in (10, 20, 24):
             # Avoid scale growth within this budget; overflow can still require backoff.
             pair_info['amp_growth_interval'] = 404 * args.multi_seed_epochs + 1
     model_init_seed = args.seed if frontend_joint or joint else 0
@@ -529,7 +553,24 @@ def main():
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(model_init_seed)
         raw_model = cfg.model
+    if args.first_sampling_probe or args.first_sampling_training:
+        if (getattr(raw_model, 'first_sampling_head', None) is None
+                or not getattr(raw_model, 'first_sampling_enabled', False)
+                or raw_model.first_sampling_head.max_pixels != 2.
+                or getattr(raw_model.frontend, 'content_head', None) is not None):
+            raise ValueError('First-sampling requires enabled sampling head with max_pixels=2 and no content head')
+        pair_info.update(first_sampling=True, first_sampling_max_pixels=2.,
+                         gradient_scope='native_all_parameters',
+                         content_head_lr=None, first_sampling_head_lr=1e-3)
+        if args.first_sampling_probe:
+            pair_info.update(first_sampling_probe=True, bn_policy='eval')
+        else:
+            pair_info.update(first_sampling_training=True, metrics_component='ema.module',
+                             saved_components=['model', 'ema.module'])
     if pair:
+        pair_info['content_attention'] = bool(getattr(raw_model.frontend, 'content_attention', False))
+        pair_info['content_attention_value_source'] = getattr(raw_model.frontend, 'content_attention_value_source', 'evidence')
+        pair_info['content_attention_fixed_mass'] = getattr(raw_model.frontend, 'content_attention_fixed_mass', None)
         pair_info['content_spatial_mode'] = getattr(raw_model.frontend, 'content_spatial_mode', 'none')
         pair_info['content_spatial_residual'] = getattr(raw_model.frontend, 'content_spatial_residual', False)
     if joint:
@@ -572,9 +613,10 @@ def main():
         raise ValueError('G5 pair requires exactly 404 batches per epoch')
     if pair:
         has_content_head = getattr(raw_model.frontend, 'content_head', None) is not None
-        if args.score_only_control and has_content_head:
-            raise ValueError('Score-only C control requires a model without a content head')
-        if not args.score_only_control and not has_content_head:
+        if args.score_only_control and (has_content_head or
+                                       getattr(raw_model, 'first_sampling_head', None) is not None):
+            raise ValueError('Score-only C control requires a model without a content or first-sampling head')
+        if not (args.score_only_control or args.first_sampling_training) and not has_content_head:
             raise ValueError('G5 pair requires the trained content model in both groups')
     groups = (pair_optimizer_groups(raw_model, args.g5_update) if pair
               else query_optimizer_groups(raw_model))
@@ -616,10 +658,12 @@ def main():
                                             if frontend_joint else 'C_checkpoint'),
                    ema_scope='frontend' if frontend_joint else 'none' if frozen else 'full_model',
                    **{'content_head_lr': 1e-3, **pair_info},
-                   **(dict(diagnostic_only=True, comparison_variable='amp_init_scale',
+                   **(dict(diagnostic_only=True, comparison_variable='first_stride8_sampling'
+                           if args.first_sampling_probe else 'amp_init_scale',
                            reference_training_mode='joint_tune', probe_steps=args.probe_steps,
                            probe_budget='attempted_updates_in_epoch_0',
-                           save_trained_checkpoint=False, validate_after_probe=False,
+                           save_trained_checkpoint=args.first_sampling_probe,
+                           validate_after_probe=args.first_sampling_probe,
                            gradient_observation='after_unscale_after_ddp_before_clip',
                            can_identify_first_source_or_rank=False) if probe else {})))
     if capacity:
@@ -681,7 +725,7 @@ def main():
                    mode=args.mode, completed_epochs=0, optimizer_updates=0, initial_ap=initial_ap,
                    content_supervision=args.content_supervision,
                    total_batch_size=total_batch_size, per_gpu_batch_size=total_batch_size // 8,
-                   **(dict(amp_init_scale=args.amp_init_scale, **pair_info) if pair else {}),
+                   **(dict(amp_init_scale=args.amp_init_scale, **pair_info) if pair or args.first_sampling_probe else {}),
                    reason=None if initial_matches else mismatch_reason))
     if not initial_matches:
         if joint:
@@ -698,7 +742,7 @@ def main():
         train_loader.set_epoch(epoch)
         if hasattr(train_loader.sampler, 'set_epoch'):
             train_loader.sampler.set_epoch(epoch)
-        set_training_mode(model, frozen or frontend_joint or pair)
+        set_training_mode(model, frozen or frontend_joint or pair or args.first_sampling_probe)
         criterion.train()
         actual = skipped = batches = 0
         loss_sums = {}
@@ -774,7 +818,24 @@ def main():
             rank_summaries = dist_utils.all_gather(summary)
             if any(value['ema_updates'] != total_actual for value in rank_summaries):
                 raise RuntimeError('AMP probe EMA updates differ from actual optimizer updates')
+            final_metrics = validate(epoch) if args.first_sampling_probe else None
             if main_process:
+                if args.first_sampling_probe:
+                    state = dict(model=raw_model.state_dict(), ema=ema.state_dict(),
+                                 optimizer=optimizer.state_dict(), scaler=scaler.state_dict(),
+                                 epoch=epoch, last_epoch=epoch, completed_epochs=0, args=vars(args),
+                                 attempted_updates=attempts, optimizer_updates=total_actual,
+                                 skipped_updates=total_skipped, ema_updates=ema.updates,
+                                 initial_metrics=initial, metrics=final_metrics,
+                                 metrics_component='ema.module', saved_components=['model', 'ema.module'],
+                                 **pair_info)
+                    torch.save(state, output / 'last.pth')
+                    with (output / 'metrics.jsonl').open('a') as handle:
+                        handle.write(json.dumps(dict(mode=args.mode, epoch=epoch, completed_epochs=0,
+                            attempted_updates=attempts, optimizer_updates=total_actual,
+                            skipped_updates=total_skipped, ema_updates=ema.updates,
+                            metrics=final_metrics, metrics_component='ema.module', **pair_info),
+                            allow_nan=False) + '\n')
                 write_json(output / 'status.json', dict(
                     status='completed', mode=args.mode, diagnostic_only=True, completed_epochs=0,
                     content_supervision=args.content_supervision, total_batch_size=total_batch_size,
@@ -782,8 +843,11 @@ def main():
                     initial_metrics=initial, attempted_updates=attempts, optimizer_updates=total_actual,
                     skipped_updates=total_skipped, ema_updates=ema.updates,
                     amp_init_scale=args.amp_init_scale, amp_final_scale=scaler.get_scale(),
-                    rank_summaries=rank_summaries, transient_weights_discarded=True,
-                    saved_trained_checkpoint=False, validated_after_probe=False,
+                    rank_summaries=rank_summaries, transient_weights_discarded=not args.first_sampling_probe,
+                    saved_trained_checkpoint=args.first_sampling_probe,
+                    validated_after_probe=args.first_sampling_probe,
+                    **(dict(metrics=final_metrics, metrics_component='ema.module',
+                            saved_components=['model', 'ema.module'], **pair_info) if args.first_sampling_probe else {}),
                     elapsed_seconds=time.monotonic() - training_start))
             # Exit before the epoch validation and checkpoint-saving path.
             dist_utils.cleanup()

@@ -8,6 +8,8 @@ from torch.nn import functional as F
 
 from ...core import register
 from .all_layer_strip import DFINEAllLayerStrip
+from .query_attention import BoundaryAttentionQueryHead
+from .boundary_sampling import BoundaryFirstSamplingHead
 
 
 def _gather(values, indices):
@@ -173,6 +175,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
         query_conditioned=False, use_query_content=False, content_query_conditioned=False,
         detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
+        content_attention=False, content_attention_value_source='evidence', content_attention_fixed_mass=None,
+        export_boundary_evidence=False,
     ):
         super().__init__()
         if pool_size < self.num_queries:
@@ -184,6 +188,19 @@ class BoundaryScoreFrontEnd(nn.Module):
             raise ValueError("Penalty must be nonnegative and IoU threshold must be in [0,1)")
         if selection_mode not in ('retained', 'representative'):
             raise ValueError("selection_mode must be retained or representative")
+        if content_attention and (not use_query_content or content_query_conditioned
+                                  or content_spatial_mode != 'none' or content_spatial_residual
+                                  or query_conditioned):
+            raise ValueError('content_attention requires use_query_content and excludes legacy content/scoring modes')
+        if content_attention_value_source not in ('evidence', 'feature'):
+            raise ValueError('content_attention_value_source must be evidence or feature')
+        if content_attention_value_source == 'feature' and not content_attention:
+            raise ValueError('Feature attention values require content_attention=True')
+        if content_attention_fixed_mass is not None:
+            if not content_attention:
+                raise ValueError('Fixed boundary mass requires content_attention=True')
+            if not math.isfinite(content_attention_fixed_mass) or not 0 < content_attention_fixed_mass < 1:
+                raise ValueError('content_attention_fixed_mass must be a finite value in (0, 1)')
         if content_query_conditioned and not use_query_content:
             raise ValueError("content_query_conditioned requires use_query_content=True")
         if content_spatial_mode not in ('none', 'mean', 'centered'):
@@ -200,11 +217,18 @@ class BoundaryScoreFrontEnd(nn.Module):
         self.along = along
         self.normal = normal
         self.use_boundary_score = use_boundary_score
+        self.export_boundary_evidence = bool(export_boundary_evidence)
+        if self.export_boundary_evidence and not use_boundary_score:
+            raise ValueError('Selected boundary evidence requires the C boundary scoring front end')
         self.query_conditioned = query_conditioned
         self.content_query_conditioned = bool(content_query_conditioned)
         self.detach_content_evidence = bool(detach_content_evidence)
         self.content_spatial_mode = content_spatial_mode
         self.content_spatial_residual = bool(content_spatial_residual)
+        self.content_attention = bool(content_attention)
+        self.content_attention_value_source = content_attention_value_source
+        self.content_attention_fixed_mass = (None if content_attention_fixed_mass is None
+                                             else float(content_attention_fixed_mass))
         self.content_enabled = use_query_content
         self.selection_penalty = float(selection_penalty)
         self.selection_iou_threshold = float(selection_iou_threshold)
@@ -227,7 +251,12 @@ class BoundaryScoreFrontEnd(nn.Module):
                 nn.init.zeros_(self.query_gate.bias)
         if use_query_content:
             content_dim = 4 * normal * evidence_dim
-            if content_query_conditioned:
+            if content_attention:
+                value_dim = hidden_dim if content_attention_value_source == 'feature' else evidence_dim
+                self.content_head = BoundaryAttentionQueryHead(
+                    hidden_dim, evidence_dim, along, normal, value_dim=value_dim,
+                    fixed_boundary_mass=self.content_attention_fixed_mass)
+            elif content_query_conditioned:
                 spatial_dim = content_dim * along if content_spatial_mode != 'none' else 0
                 self.content_head = QueryConditionedContentHead(
                     content_dim, hidden_dim, spatial_dim, spatial_residual=self.content_spatial_residual)
@@ -258,8 +287,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         evidence = self._structured_boundary_evidence(feature, boxes, image_size, pool_memory)
         return self.boundary_encoder(evidence.flatten(2))
 
-    def _structured_boundary_evidence(self, feature, boxes, image_size, pool_memory=None,
-                                      return_samples=False):
+    def _boundary_grid(self, boxes, image_size):
+        """Use identical input-pixel coordinates for scoring keys and feature values."""
         height, width = image_size
         cx, cy, bw, bh = [value[..., None, None] for value in boxes.unbind(-1)]
         tangent = self.tangent_positions.to(boxes.dtype)[None, None, :, None]
@@ -276,6 +305,12 @@ class BoundaryScoreFrontEnd(nn.Module):
         batch, count = boxes.shape[:2]
         valid = ((grid >= 0) & (grid <= 1)).all(-1)
         grid = grid.reshape(batch, count, 4 * self.along * self.normal, 2)
+        return grid, valid
+
+    def _structured_boundary_evidence(self, feature, boxes, image_size, pool_memory=None,
+                                      return_samples=False):
+        grid, valid = self._boundary_grid(boxes, image_size)
+        batch, count = boxes.shape[:2]
         sampled = F.grid_sample(self.projection(feature), grid * 2 - 1, mode="bilinear",
                                 padding_mode="zeros", align_corners=False)
         sampled = sampled.permute(0, 2, 3, 1).reshape(batch, count, 4, self.along, self.normal, self.evidence_dim)
@@ -304,7 +339,7 @@ class BoundaryScoreFrontEnd(nn.Module):
         spatial_samples = spatial_valid = None
         if self.use_boundary_score or self.content_head is not None:
             image_size = (feature.shape[-2] * self.feature_stride, feature.shape[-1] * self.feature_stride)
-            if self.content_spatial_mode == 'none':
+            if self.content_spatial_mode == 'none' and not self.content_attention:
                 structured_evidence = self._structured_boundary_evidence(
                     feature, boxes.detach(), image_size, pool_memory=pool_memory)
             else:
@@ -333,8 +368,41 @@ class BoundaryScoreFrontEnd(nn.Module):
             "selected_local": selected, "boundary_delta": boundary_delta,
             "selection_penalty": penalty, "selection_scores": scores.detach().float() - penalty,
         }
+        if self.export_boundary_evidence:
+            pool['selected_boundary_evidence'] = _gather(structured_evidence.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.normal, self.evidence_dim)
         content = _gather(pool_memory, selected).detach()
-        if self.content_head is not None:
+        if self.content_attention:
+            samples = _gather(spatial_samples.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.along, self.normal, self.evidence_dim)
+            valid = _gather(spatial_valid.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.along, self.normal)
+            if self.detach_content_evidence:
+                samples = samples.detach()
+            value_samples = samples if self.content_attention_value_source == 'evidence' else None
+            original = content
+            if self.content_enabled:
+                if self.content_attention_value_source == 'feature':
+                    grid, _ = self._boundary_grid(_gather(boxes, selected).detach(), image_size)
+                    value_samples = F.grid_sample(feature, grid * 2 - 1, mode="bilinear",
+                                                  padding_mode="zeros", align_corners=False)
+                    value_samples = value_samples.permute(0, 2, 3, 1).reshape(
+                        memory.shape[0], self.num_queries, 4, self.along, self.normal, self.hidden_dim)
+                    value_samples = value_samples * valid[..., None]
+                    if self.detach_content_evidence:
+                        value_samples = value_samples.detach()
+                    content, weights = self.content_head(original, samples, valid, value_samples=value_samples)
+                else:
+                    content, weights = self.content_head(original, samples, valid)
+            else:
+                weights = torch.zeros((*content.shape[:2], 1 + 4 * self.along * self.normal),
+                                      dtype=torch.float32, device=content.device)
+                weights[..., 0] = 1
+            pool.update(content_original=original, content_attention_weights=weights,
+                        content_attention_samples=samples, content_attention_valid=valid,
+                        content_attention_value_samples=value_samples,
+                        content_delta=content - original)
+        elif self.content_head is not None:
             selected_evidence = _gather(structured_evidence.flatten(2), selected).reshape(
                 memory.shape[0], self.num_queries, 4, self.normal, self.evidence_dim)
             selected_spatial = None
@@ -383,11 +451,21 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
         selection_penalty=0., selection_iou_threshold=.8, selection_mode='retained',
         query_conditioned=False, use_query_content=False, content_query_conditioned=False,
         detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
+        content_attention=False, content_attention_value_source='evidence', content_attention_fixed_mass=None,
+        first_sampling=False, first_sampling_max_pixels=2.0,
     ):
         if decoder.num_queries != 300 or decoder.num_layers != 6:
             raise ValueError('Boundary score requires the six-layer, 300-query G5 decoder')
         if decoder.learn_query_content or decoder.query_select_method != 'default':
             raise ValueError('Boundary score requires default selection and learn_query_content=False')
+        if first_sampling and (not use_boundary_score or use_query_content or query_conditioned
+                               or selection_penalty != 0):
+            raise ValueError('First sampling requires original C selection and no content head')
+        if first_sampling:
+            first_attention = decoder.decoder.layers[0].cross_attn
+            if (decoder.feat_strides[0] != 8 or first_attention.method != 'default'
+                    or first_attention.num_heads != 8 or first_attention.num_points_list[0] != 3):
+                raise ValueError('First sampling requires differentiable stride-8 attention with 8 heads and 3 points')
         super().__init__(
             backbone, encoder, decoder, feature_level=feature_level, hidden_dim=hidden_dim,
             num_points=num_points, kernel_size=kernel_size, offset_pixels=offset_pixels,
@@ -408,21 +486,47 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             detach_content_evidence=self.detach_content_evidence,
             content_spatial_mode=content_spatial_mode,
             content_spatial_residual=content_spatial_residual,
+            content_attention=content_attention,
+            content_attention_value_source=content_attention_value_source,
+            content_attention_fixed_mass=content_attention_fixed_mass,
+            export_boundary_evidence=first_sampling,
         )
+        self.first_sampling_enabled = bool(first_sampling)
+        self.first_sampling_observer = None
+        self.first_sampling_head = (BoundaryFirstSamplingHead(
+            evidence_dim=query_evidence_dim, normal_points=query_normal,
+            max_pixels=first_sampling_max_pixels,
+        ) if first_sampling else None)
 
     def forward(self, images, targets=None):
         features = self.encoder(self.backbone(images))
         if self.feature_level >= len(features):
             raise ValueError('feature_level is outside the Encoder output list')
         selected_indices = None
+        sampling_offsets = None
 
         def initialize(memory, logits, anchors, bbox_head, spatial_shapes):
-            nonlocal selected_indices
+            nonlocal selected_indices, sampling_offsets
             initialized = self.frontend(
                 memory, logits, anchors, features[0], bbox_head,
                 self.decoder.enc_score_head, spatial_shapes,
             )
             selected_indices = initialized['pool']['selected_local']
+            if self.first_sampling_head is not None:
+                evidence = initialized['pool']['selected_boundary_evidence']
+                if self.first_sampling_enabled:
+                    delta_pixels = self.first_sampling_head(evidence)
+                else:
+                    delta_pixels = evidence.new_zeros((*evidence.shape[:2], 8, 3, 2))
+                # Convert once to input-image units, independently of coarse-box size.
+                sampling_offsets = delta_pixels.float() / delta_pixels.new_tensor(
+                    [images.shape[-1], images.shape[-2]], dtype=torch.float32)
+                if self.first_sampling_observer is not None:
+                    self.first_sampling_observer('sampling_input', {
+                        'evidence': evidence, 'delta_pixels': delta_pixels,
+                        'content': initialized['content'], 'boxes_unact': initialized['boxes_unact'],
+                        'selected_indices': selected_indices, 'input_size': images.shape[-2:],
+                    })
             return initialized
 
         def refine(layer_index, queries, boxes, distribution):
@@ -432,7 +536,14 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             )
 
         # Targets are passed only to the decoder's native denoising mechanism.
-        output = self.decoder(features, targets, distribution_refiner=refine, query_initializer=initialize)
+        sampling_kwargs = {}
+        if self.first_sampling_head is not None:
+            sampling_kwargs = {
+                'first_sampling_provider': lambda: sampling_offsets,
+                'first_sampling_observer': self.first_sampling_observer,
+            }
+        output = self.decoder(features, targets, distribution_refiner=refine,
+                              query_initializer=initialize, **sampling_kwargs)
         if self.training:
             output.setdefault('enc_meta', {})['selected_indices'] = selected_indices
         return output

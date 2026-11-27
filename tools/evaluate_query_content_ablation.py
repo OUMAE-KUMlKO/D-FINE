@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate a trained EMA with content on/off while proving selection is fixed."""
+"""Evaluate trained EMA or raw weights with content on/off and fixed selection."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -66,6 +66,31 @@ def load_trained_ema(model, checkpoint_path):
                 state_tensors=len(checkpoint['ema']['module']))
 
 
+def load_component(model, checkpoint_path, component='ema'):
+    """Saved validation metrics belong to EMA, never to the raw model state."""
+    if component == 'ema':
+        return dict(load_trained_ema(model, checkpoint_path), reproduction_required=True)
+    if component != 'model':
+        raise ValueError('Expected component ema or model')
+    checkpoint = torch.load(checkpoint_path, map_location='cpu')
+    if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get('model'), dict):
+        raise ValueError('Raw evaluation requires the complete checkpoint model state')
+    model.load_state_dict(checkpoint['model'], strict=True)
+    return dict(epoch=checkpoint.get('epoch', checkpoint.get('last_epoch')),
+                component='model', expected_metrics=None, reproduction_required=False,
+                strict_load=True, state_tensors=len(checkpoint['model']))
+
+
+def enabled_metric_report(enabled, loaded):
+    values = metric_vector(enabled)
+    if not loaded['reproduction_required']:
+        return dict(enabled_metric_deviations=None, enabled_matches_checkpoint=None)
+    expected = metric_vector(loaded['expected_metrics'])
+    deviations = [abs(left - right) for left, right in zip(values, expected)]
+    return dict(enabled_metric_deviations=deviations,
+                enabled_matches_checkpoint=max(deviations) <= METRIC_TOLERANCE)
+
+
 class SelectionAudit:
     """Record CPU evidence on the first pass; defer hook errors until all ranks finish."""
     def __init__(self):
@@ -123,16 +148,39 @@ class ImageIdLoader:
             yield samples, targets
 
 
+def make_attention_diagnostics(model, loader, target):
+    from tools.probe_query_attention import ContentDiagnostics
+
+    frontend = model.frontend
+    if (target != 'content' or not getattr(frontend, 'content_attention', False)
+            or getattr(frontend, 'content_attention_value_source', None) != 'feature'):
+        raise ValueError('Attention diagnostics require feature-V attention and full content ON/OFF')
+    return ContentDiagnostics(loader)
+
+
+def summarize_attention_diagnostics(rank_reports, expected_unique=548):
+    from tools.probe_query_attention import summarize_content_records
+
+    if any(item['errors'] or len(item['records']) != item['expected_images'] for item in rank_reports):
+        raise RuntimeError('Attention diagnostic hooks failed or missed validation images')
+    summary = summarize_content_records([item['records'] for item in rank_reports])
+    if summary['unique_images'] != expected_unique:
+        raise RuntimeError('Attention diagnostics do not cover the complete validation set')
+    return summary
+
+
 def run(args, report):
     from src.core import YAMLConfig
     from src.misc import dist_utils
     from src.solver.det_engine import evaluate
 
     target = getattr(args, 'ablation_target', 'content')
-    report.update(ablation_target=target, interpretation=(
-        'Fixed trained EMA; only inference-time Ws output is zeroed; original content head stays enabled'
+    component = getattr(args, 'component', 'ema')
+    weight_label = 'EMA' if component == 'ema' else 'raw model'
+    report.update(ablation_target=target, component=component, interpretation=(
+        f'Fixed trained {weight_label}; only inference-time Ws output is zeroed; original content head stays enabled'
         if target == 'spatial' else
-        'Fixed trained EMA; only inference-time content residual is disabled'))
+        f'Fixed trained {weight_label}; only inference-time content residual is disabled'))
     dist_utils.setup_distributed(seed=0)
     if dist_utils.get_world_size() != 8:
         raise ValueError('Ablation must reproduce the original eight-GPU validation layout')
@@ -144,7 +192,7 @@ def run(args, report):
     if cfg.yaml_cfg['val_dataloader']['total_batch_size'] != 32:
         raise ValueError('Expected original total validation batch size 32')
     model = cfg.model
-    loaded = load_trained_ema(model, args.checkpoint)
+    loaded = load_component(model, args.checkpoint, component)
     if model.frontend.content_head is None or model.frontend.num_queries != 300:
         raise ValueError('Expected a trained content head and 300 decoder queries')
     model.to(device).eval().requires_grad_(False)
@@ -156,22 +204,35 @@ def run(args, report):
     evaluator = cfg.evaluator
     audit = SelectionAudit()
     handle = model.frontend.register_forward_hook(audit)
+    diagnostics = None
+    diagnostic_handle = None
+    if getattr(args, 'attention_diagnostics', False):
+        diagnostics = make_attention_diagnostics(model, loader, target)
+        diagnostic_handle = model.frontend.register_forward_hook(diagnostics)
+    if getattr(model.frontend, 'content_attention', False):
+        report.update(attention_value_source=model.frontend.content_attention_value_source)
+        if target == 'content':
+            report['interpretation'] = (f'Fixed trained {weight_label}; inference-time attention reconstruction ON/OFF; '
+                                        'OFF restores the original encoder query content, not a residual ablation')
     report.update(checkpoint_load=loaded, world_size=8, total_batch_size=32,
                   precision='FP32', dataset_images=548, metric_tolerance=METRIC_TOLERANCE)
     try:
         model.frontend.content_enabled = True
+        if diagnostics is not None:
+            diagnostics.enabled = True
         enabled, _ = evaluate(model, criterion, postprocessor, loader, evaluator, device,
                               epoch=loaded['epoch'], use_wandb=False)
         enabled_ids = list(loader.image_ids)
-        expected = metric_vector(loaded['expected_metrics'])
-        deviations = [abs(left - right) for left, right in zip(metric_vector(enabled), expected)]
-        match_by_rank = dist_utils.all_gather(max(deviations) <= METRIC_TOLERANCE)
-        report.update(enabled_metrics=enabled, enabled_metric_deviations=deviations,
-                      enabled_matches_checkpoint=all(match_by_rank))
-        if not all(match_by_rank):
-            raise RuntimeError('Enabled EMA did not reproduce the saved twelve metrics')
+        report.update(enabled_metrics=enabled, **enabled_metric_report(enabled, loaded))
+        if loaded['reproduction_required']:
+            match_by_rank = dist_utils.all_gather(report['enabled_matches_checkpoint'])
+            report['enabled_matches_checkpoint'] = all(match_by_rank)
+            if not all(match_by_rank):
+                raise RuntimeError('Enabled EMA did not reproduce the saved twelve metrics')
 
         audit.begin_disabled()
+        if diagnostics is not None:
+            diagnostics.enabled = False
         with disabled_branch(model, target) as intervention:
             disabled, _ = evaluate(model, criterion, postprocessor, loader, evaluator, device,
                                    epoch=loaded['epoch'], use_wandb=False)
@@ -211,8 +272,15 @@ def run(args, report):
                 intervention='Zero only spatial_projection forward output via a temporary hook; weights unchanged')
         if not passed:
             raise RuntimeError('Selection, reference, score or validation-image audit failed')
+        if diagnostics is not None:
+            diagnostic_reports = dist_utils.all_gather(dict(
+                records=diagnostics.records, errors=diagnostics.errors, expected_images=len(enabled_ids)))
+            report['content_statistics'] = summarize_attention_diagnostics(diagnostic_reports)
+            report['attention_diagnostic_pass'] = 'ON only; unique-image statistics with padding removed'
     finally:
         handle.remove()
+        if diagnostic_handle is not None:
+            diagnostic_handle.remove()
         model.frontend.content_enabled = True
 
 
@@ -220,13 +288,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--checkpoint', required=True)
+    parser.add_argument('--component', choices=('ema', 'model'), default='ema',
+                        help='Load EMA (saved-metric reproduction required) or raw model weights')
     parser.add_argument('--output', required=True)
     parser.add_argument('--ablation-target', choices=('content', 'spatial'), default='content',
                         help='disable the complete content residual or only the new Ws projection output')
+    parser.add_argument('--attention-diagnostics', action='store_true',
+                        help='Record trained feature-V attention and query statistics during the ON pass')
     args = parser.parse_args()
     report = dict(passed=False, checkpoint=str(Path(args.checkpoint).resolve()),
-                  config=str(Path(args.config).resolve()), seed=0,
-                  interpretation='Fixed trained EMA; only inference-time content residual is disabled')
+                  config=str(Path(args.config).resolve()), component=args.component, seed=0)
     failed = False
     try:
         run(args, report)
