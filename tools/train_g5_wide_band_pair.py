@@ -98,12 +98,7 @@ def make_optimizer(model, settings, decoder_lr, g5_lr):
     return optimizer
 
 
-def seed_training_loader(loader, seed, rank):
-    loader.generator = torch.Generator().manual_seed(seed + rank)
-    loader.sampler.seed = seed
-
-
-def checkpoint_payload(arm, model, optimizer, scaler, scope, initialization, row, *, seed=0):
+def checkpoint_payload(arm, model, optimizer, scaler, scope, initialization, row):
     wide_instructions = (
         f'Enter WideBandEvidence(model, {WIDE_STEP_PX}, wide_chunk_size={WIDE_CHUNK_SIZE}, '
         'collect_stats=False) before the cache context. ' if arm == 'wide' else ''
@@ -112,7 +107,7 @@ def checkpoint_payload(arm, model, optimizer, scaler, scope, initialization, row
         arm=arm, **evidence_spec(arm), training_scope=scope, initialization=initialization,
         learning_rates={group['component']: group['lr'] for group in optimizer.param_groups},
         initialization_component='ema', evaluation_component='model', new_ema=False,
-        source_checkpoint=initialization['source_checkpoint'], seed=seed,
+        source_checkpoint=initialization['source_checkpoint'], seed=0,
         load_instructions='Install the original boundary_content bridge and strictly load model. '
             + wide_instructions + f'Run inside G5CacheDiagnostic(model, {CACHE_MODE!r}). '
             'For training set checkpoint_strips=False and checkpoint_encoding=True.', **row)
@@ -181,7 +176,7 @@ def run(args):
     from tools.train_g5_shared_evidence_full120 import evaluation_parameters
     from tools.train_query_full80 import criterion_fp32_inputs, validate_protocol
 
-    dist_utils.setup_distributed(seed=args.seed)
+    dist_utils.setup_distributed(seed=0)
     # Match the validated wide-band FP32 evaluation/benchmark backend.
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -196,10 +191,8 @@ def run(args):
             output.mkdir(parents=True, exist_ok=True)
             if args.phase == 'train':
                 preflight = json.loads((output/'preflight.json').read_text())
-                if (not preflight['passed']
-                        or preflight['initialization']['source_checkpoint'] != str(Path(args.checkpoint).resolve())
-                        or preflight['protocol']['seed'] != args.seed):
-                    raise ValueError('Train requires the successful disposable preflight on this checkpoint and seed')
+                if not preflight['passed'] or preflight['initialization']['source_checkpoint'] != str(Path(args.checkpoint).resolve()):
+                    raise ValueError('Train requires the successful disposable preflight on this source checkpoint')
                 if (output/'provenance.json').exists():
                     raise ValueError('Refusing to overwrite an existing paired training run')
                 for arm in ARMS:
@@ -290,11 +283,11 @@ def run(args):
         if (len(loader.dataset) != 6471 or len(loader) != BATCHES_PER_EPOCH
                 or loader.collate_fn.stop_epoch != 72 or loader.collate_fn.base_size != 640):
             raise ValueError('Expected6471 images,404 batches and original late-stage640 augmentation')
-        seed_training_loader(loader, args.seed, dist_utils.get_rank())
-        dist_utils.setup_seed(args.seed)
+        loader.generator = torch.Generator().manual_seed(dist_utils.get_rank())
+        dist_utils.setup_seed(0)
         protocol = dict(initialization=initialization, source=str(ROOT), config=str(Path(args.config).resolve()),
             reference_accuracy=str(Path(args.reference_accuracy).resolve()), initialization_component='ema',
-            evaluation_component='model', epochs=args.epochs, data_epochs=data_epochs, seed=args.seed,
+            evaluation_component='model', epochs=args.epochs, data_epochs=data_epochs, seed=0,
             world_size=8, total_batch_size=16, train_images=6471, val_images=548, resolution=640,
             attempted_updates_per_epoch=BATCHES_PER_EPOCH, attempted_updates_per_arm=args.epochs*BATCHES_PER_EPOCH,
             evidence_by_arm={arm: evidence_spec(arm) for arm in ARMS}, initial_states_identical=True, training_scopes=scopes,
@@ -382,8 +375,7 @@ def run(args):
                 epoch_rows[arm] = row
                 history.append(dict(arm=arm, **evidence_spec(arm), **row))
                 if dist_utils.is_main_process():
-                    payload = checkpoint_payload(arm, models[arm], optimizers[arm], scalers[arm], scopes[arm],
-                                                 initialization, row, seed=args.seed)
+                    payload = checkpoint_payload(arm, models[arm], optimizers[arm], scalers[arm], scopes[arm], initialization, row)
                     if len(payload['model']) != 1284:
                         raise RuntimeError('Expected the complete1284-tensor model checkpoint')
                     torch.save(payload, output/arm/f'epoch_{epoch+1:02d}.pth')
@@ -394,7 +386,6 @@ def run(args):
                     epochs=args.epochs, final=epoch_rows, fairness_preserved=True))
         if args.phase == 'train' and dist_utils.is_main_process():
             write_json(output/'summary.json', dict(passed=True, completed_epochs=args.epochs, epochs=args.epochs,
-                seed=args.seed,
                 fairness_preserved=True, frozen_state_exact=True, cpu_cuda_rng_trajectories_identical=True,
                 evidence_by_arm={arm: evidence_spec(arm) for arm in ARMS}, evaluation_component='model', initial=initial, final=epoch_rows,
                 epoch_records=history, initial_wide_minus_control_metric_points=[100*(a-b)
@@ -427,12 +418,9 @@ def parse_args(argv=None):
     parser.add_argument('--epochs', type=int, default=DEFAULT_EPOCHS)
     parser.add_argument('--decoder-lr', type=float, default=DECODER_LR)
     parser.add_argument('--g5-lr', type=float, default=G5_LR)
-    parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if args.epochs < 1 or any(not math.isfinite(lr) or lr <= 0 for lr in (args.decoder_lr, args.g5_lr)):
         parser.error('epochs and learning rates must be finite and positive')
-    if not 0 <= args.seed <= 2**32 - 8:
-        parser.error('seed must fit in a NumPy uint32 after adding the rank')
     return args
 
 

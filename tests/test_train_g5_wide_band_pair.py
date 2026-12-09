@@ -2,9 +2,6 @@ import importlib
 import importlib.util
 import unittest
 
-import torch
-from torch.utils.data import DataLoader, DistributedSampler
-
 from tests.test_train_g5_cache_adaptation_pair import FakeScaler, fake_model
 
 
@@ -34,7 +31,6 @@ class G5WideBandPairTests(unittest.TestCase):
             '--checkpoint', 'best_ema.pth', '--reference-accuracy', 'reference.json',
             '--output-dir', 'results'])
         self.assertEqual((args.epochs, args.decoder_lr, args.g5_lr), (2, 5e-6, 5e-5))
-        self.assertEqual(args.seed, 0)
         models, scopes = self.trainer.make_paired_models(fake_model())
         for arm, model in models.items():
             optimizer = self.trainer.make_optimizer(model, {'betas': [.9, .999], 'weight_decay': 1e-4},
@@ -42,9 +38,8 @@ class G5WideBandPairTests(unittest.TestCase):
             by_component = {group['component']: group['lr'] for group in optimizer.param_groups}
             self.assertEqual(by_component, {'decoder': 5e-6, 'g5': 5e-5})
             payload = self.trainer.checkpoint_payload(arm, model, optimizer, FakeScaler(), scopes[arm],
-                {'source_checkpoint': '/source/best_ema.pth'}, {'epoch': 0}, seed=1)
+                {'source_checkpoint': '/source/best_ema.pth'}, {'epoch': 0})
             self.assertEqual(payload['cache_mode'], 'shared_evidence')
-            self.assertEqual(payload['seed'], 1)
             self.assertEqual(payload['evaluation_component'], 'model')
             self.assertEqual(payload['initialization_component'], 'ema')
             self.assertFalse(payload['new_ema'])
@@ -53,19 +48,6 @@ class G5WideBandPairTests(unittest.TestCase):
             self.assertEqual(payload['wide_chunk_size'], 128 if arm == 'wide' else None)
             self.assertEqual('WideBandEvidence' in payload['load_instructions'], arm == 'wide')
             self.assertIn('G5CacheDiagnostic', payload['load_instructions'])
-
-    def test_seed_changes_distributed_image_order_and_rank_worker_rng(self):
-        data = torch.arange(128)
-        sampler = DistributedSampler(data, num_replicas=8, rank=3)
-        sampler.set_epoch(87)
-        loader = DataLoader(data, sampler=sampler)
-        original_order = list(sampler)
-        self.trainer.seed_training_loader(loader, seed=0, rank=3)
-        self.assertEqual(list(sampler), original_order)
-        self.assertEqual(loader.generator.initial_seed(), 3)
-        self.trainer.seed_training_loader(loader, seed=1, rank=3)
-        self.assertNotEqual(list(sampler), original_order)
-        self.assertEqual(loader.generator.initial_seed(), 4)
 
     def test_reference_metrics_follow_arm_names(self):
         control, wide = [.303292029] * 12, [.302705679] * 12

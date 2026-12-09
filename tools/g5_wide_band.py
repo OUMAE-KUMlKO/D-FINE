@@ -68,7 +68,7 @@ def _encode_chunk(image, geometry, width, strip_encoder, edge_fusion, hidden_dim
     sampled = F.grid_sample(
         image, grid.reshape(1, -1, width, 2), mode="bilinear",
         padding_mode="border", align_corners=False,
-    ).reshape(hidden_dim, patch_count, tangent_points, width).permute(1, 0, 2, 3)
+    ).reshape(image.shape[1], patch_count, tangent_points, width).permute(1, 0, 2, 3)
     sampled = sampled.masked_fill(~valid.reshape(patch_count, 1, tangent_points, width), 0)
     encoded = strip_encoder(sampled)
 
@@ -81,11 +81,11 @@ def _encode_chunk(image, geometry, width, strip_encoder, edge_fusion, hidden_dim
     readout = target_fraction.reshape(patch_count, -1).clamp(0, 1) * last_column
     left = readout.long()
     right = (left + 1).minimum(last_column)
-    left_features = pooled.gather(2, left[:, None, :].expand(-1, hidden_dim, -1))
-    right_features = pooled.gather(2, right[:, None, :].expand(-1, hidden_dim, -1))
+    left_features = pooled.gather(2, left[:, None, :].expand(-1, pooled.shape[1], -1))
+    right_features = pooled.gather(2, right[:, None, :].expand(-1, pooled.shape[1], -1))
     features = torch.lerp(left_features, right_features, (readout - left)[:, None, :])
     features = features.masked_fill(~target_valid.reshape(patch_count, 1, -1), 0)
-    features = features.transpose(1, 2).reshape(-1, normal_points * hidden_dim)
+    features = features.transpose(1, 2).reshape(-1, normal_points * pooled.shape[1])
     return edge_fusion(features).reshape(row_count, edge_count, candidate_count, hidden_dim)
 
 

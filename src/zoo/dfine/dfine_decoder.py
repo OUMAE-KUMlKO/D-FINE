@@ -430,10 +430,8 @@ class TransformerDecoder(nn.Module):
         first_sampling_observer=None,
         second_sampling_offsets=None,
         second_sampling_observer=None,
-        second_sampling_refiner=None,
         first_weight_bias=None,
         pre_reference_grad=False,
-        g5_query_feedback=None,
     ):
         if query_refiner is not None and distribution_refiner is not None:
             raise ValueError("query_refiner and distribution_refiner cannot be used together")
@@ -464,8 +462,6 @@ class TransformerDecoder(nn.Module):
             second_sampling_observer('second_attention', payload)
 
         for i, layer in enumerate(self.layers):
-            if i == 1 and g5_query_feedback is not None:
-                output = g5_query_feedback(output, num_denoising)
             ref_points_input = ref_points_detach.unsqueeze(2)
             query_pos_embed = query_pos_head(ref_points_detach).clamp(min=-10, max=10)
 
@@ -479,8 +475,6 @@ class TransformerDecoder(nn.Module):
                 output_detach = output.detach()
 
             sampling_kwargs = {}
-            if i == 1 and second_sampling_refiner is not None:
-                second_sampling_offsets = second_sampling_refiner(output, ref_points_detach, num_denoising)
             if i == 0 and (first_sampling_offsets is not None or first_sampling_observer is not None
                            or first_weight_bias is not None):
                 sampling_kwargs = {
@@ -980,9 +974,7 @@ class DFINETransformer(nn.Module):
         query_refiner_trainable=False, query_initializer=None,
         first_sampling_provider=None, first_sampling_observer=None,
         second_sampling_provider=None, second_sampling_observer=None,
-        second_sampling_refiner=None,
         first_weight_provider=None,
-        g5_query_feedback=None,
     ):
         if query_refiner is not None and distribution_refiner is not None:
             raise ValueError("query_refiner and distribution_refiner cannot be used together")
@@ -1060,10 +1052,8 @@ class DFINETransformer(nn.Module):
             first_sampling_observer=first_sampling_observer,
             second_sampling_offsets=second_sampling_offsets,
             second_sampling_observer=second_sampling_observer,
-            second_sampling_refiner=second_sampling_refiner,
             first_weight_bias=first_weight_bias,
             pre_reference_grad=self.pre_reference_grad,
-            g5_query_feedback=g5_query_feedback,
         )
         out_bboxes, out_logits, out_corners, out_refs, pre_bboxes, pre_logits = decoder_outputs[:6]
 

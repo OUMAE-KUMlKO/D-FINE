@@ -7,6 +7,28 @@ from .dfine_utils import weighting_function
 from .gt_strip_head import GTStripHead
 
 
+def _distribution_scalar_valid(up, reg_scale):
+    return (
+        up.numel() > 0 and reg_scale.numel() == 1
+        and bool(torch.isfinite(up).all()) and bool(torch.isfinite(reg_scale).all())
+        and float(reg_scale[0].abs()) > 0
+    )
+
+
+def _reference_valid(refs):
+    return torch.isfinite(refs).all(dim=-1) & (refs[:, 2:] > 0).all(dim=-1)
+
+
+def _candidate_positions(refs, support, scale):
+    x, y, w, h = refs.unbind(-1)
+    return torch.stack((
+        x[:, None] - w[:, None] / 2 - support * w[:, None] / scale,
+        y[:, None] - h[:, None] / 2 - support * h[:, None] / scale,
+        x[:, None] + w[:, None] / 2 + support * w[:, None] / scale,
+        y[:, None] + h[:, None] / 2 + support * h[:, None] / scale,
+    ), dim=1)
+
+
 def encode_distribution_candidates(
     projected, grid, point_valid, batch_indices, strip_encoder, edge_fusion,
     hidden_dim, num_points, query_chunk_size,
@@ -25,11 +47,11 @@ def encode_distribution_candidates(
                 projected[image_index:image_index + 1],
                 grid[rows].reshape(1, -1, normal_points, 2), mode="bilinear",
                 padding_mode="border", align_corners=False,
-            ).reshape(hidden_dim, len(rows), 4, k, num_points, normal_points)
+            ).reshape(projected.shape[1], len(rows), 4, k, num_points, normal_points)
             sampled = sampled.permute(1, 2, 3, 0, 4, 5)
             sampled = sampled * point_valid[rows, :, :, None].to(sampled.dtype)
             encoded = strip_encoder(sampled.reshape(
-                len(rows) * 4 * k, hidden_dim, num_points, normal_points
+                len(rows) * 4 * k, projected.shape[1], num_points, normal_points
             ))
             mask = point_valid[rows].reshape(
                 len(rows) * 4 * k, 1, num_points, normal_points
@@ -77,7 +99,7 @@ class PredictionStripHead(GTStripHead):
         return weights, probabilities, excluded
 
     @staticmethod
-    def _distribution_geometry(distribution, n, device):
+    def _distribution_geometry(distribution, n, device, return_probabilities=True):
         required = {"pred_corners", "ref_points", "up", "reg_scale"}
         if distribution is None or required - set(distribution):
             raise ValueError(f"distribution must contain {sorted(required)}")
@@ -93,14 +115,10 @@ class PredictionStripHead(GTStripHead):
         refs = refs.detach().to(device=device, dtype=torch.float32)
         up = torch.as_tensor(distribution["up"], device=device).detach().float().reshape(-1)
         reg_scale = torch.as_tensor(distribution["reg_scale"], device=device).detach().float().reshape(-1)
-        scalar_valid = (
-            up.numel() > 0 and reg_scale.numel() == 1
-            and bool(torch.isfinite(up).all()) and bool(torch.isfinite(reg_scale).all())
-            and float(reg_scale[0].abs()) > 0
-        )
+        scalar_valid = _distribution_scalar_valid(up, reg_scale)
         distribution_valid = (
             torch.isfinite(logits).flatten(1).all(dim=1)
-            & torch.isfinite(refs).all(dim=-1) & (refs[:, 2:] > 0).all(dim=-1)
+            & _reference_valid(refs)
         )
         if scalar_valid:
             support = weighting_function(k - 1, up, reg_scale).detach().float()
@@ -108,16 +126,12 @@ class PredictionStripHead(GTStripHead):
         else:
             distribution_valid &= False
             support, scale = logits.new_zeros(k), logits.new_tensor(1.0)
-        x, y, w, h = refs.unbind(-1)
-        positions = torch.stack((
-            x[:, None] - w[:, None] / 2 - support * w[:, None] / scale,
-            y[:, None] - h[:, None] / 2 - support * h[:, None] / scale,
-            x[:, None] + w[:, None] / 2 + support * w[:, None] / scale,
-            y[:, None] + h[:, None] / 2 + support * h[:, None] / scale,
-        ), dim=1)
+        positions = _candidate_positions(refs, support, scale)
         positions = torch.where(
             distribution_valid[:, None, None], positions, torch.zeros_like(positions)
         ).detach()
+        if not return_probabilities:
+            return positions, None, distribution_valid
         safe_logits = torch.where(
             distribution_valid[:, None, None], logits, torch.zeros_like(logits)
         )

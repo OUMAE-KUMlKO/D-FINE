@@ -21,7 +21,7 @@ export XDG_CACHE_HOME="/tmp/g5-wide-pair-cache-${SLURM_JOB_ID}"
 MASTER_PORT=$((20000 + 10#$SLURM_JOB_ID % 20000))
 cd "$EXPERIMENT_ROOT/source"
 nvidia-smi --query-gpu=index,name,uuid,driver_version,memory.total --format=csv > "$EXPERIMENT_ROOT/hardware.csv"
-for phase in preflight train; do
+for phase in train; do
  "$PYTHON_BIN" -B -m torch.distributed.run --nproc_per_node=8 --master_port="$MASTER_PORT" \
   tools/train_g5_wide_band_pair.py --phase "$phase" \
   --config configs/query_research/g5_c_single_content_ap3046.yml \
