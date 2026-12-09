@@ -75,7 +75,8 @@ class StripProbabilityHead(nn.Module):
     def zero_loss(self):
         return sum(parameter.reshape(-1)[0] * 0.0 for parameter in self.parameters())
 
-    def forward(self, feature_map, queries, pred_boxes, image_size, distribution):
+    def forward(self, feature_map, queries, pred_boxes, image_size, distribution,
+                return_boundary_tokens=False):
         if feature_map.ndim != 4 or feature_map.shape[1] != self.in_channels:
             raise ValueError("feature_map must have shape [B, in_channels, H, W].")
         if queries.ndim != 3 or queries.shape[-1] != self.query_dim:
@@ -127,7 +128,7 @@ class StripProbabilityHead(nn.Module):
             )
             zero = self.zero_loss()
             if not n:
-                return {
+                result = {
                     "pred_boxes": original.reshape(batch_size, query_count, 4) + zero,
                     "refinement_mask": input_valid.reshape(batch_size, query_count),
                     "input_valid": input_valid.reshape(batch_size, query_count),
@@ -135,6 +136,10 @@ class StripProbabilityHead(nn.Module):
                     "candidate_positions": positions.reshape(batch_size, query_count, 4, k),
                     "candidate_valid": candidate_valid.reshape(batch_size, query_count, 4, k),
                 }
+                if return_boundary_tokens:
+                    result['boundary_tokens'] = source.new_zeros((batch_size, query_count, 4, self.hidden_dim))
+                    result['boundary_token_valid'] = input_valid.new_zeros((batch_size, query_count, 4))
+                return result
 
             # Sanitize frozen inputs before trainable layers, including queries
             # that will ultimately be masked out of the residual and loss.
@@ -190,7 +195,7 @@ class StripProbabilityHead(nn.Module):
             decoded = distance2bbox(safe_refs, distances, scale)
             valid = input_valid & torch.isfinite(decoded).all(-1) & (decoded[:, 2:] > 0).all(-1)
             refined = torch.where(valid[:, None], decoded, original) + zero
-            return {
+            result = {
                 "pred_boxes": refined.reshape(batch_size, query_count, 4),
                 "refinement_mask": valid.reshape(batch_size, query_count),
                 "input_valid": input_valid.reshape(batch_size, query_count),
@@ -198,3 +203,9 @@ class StripProbabilityHead(nn.Module):
                 "candidate_positions": positions.reshape(batch_size, query_count, 4, k),
                 "candidate_valid": candidate_valid.reshape(batch_size, query_count, 4, k),
             }
+            if return_boundary_tokens:
+                from .g5_query_feedback import pool_boundary_tokens
+                tokens, token_valid = pool_boundary_tokens(candidate_features, calibrated, candidate_valid, valid)
+                result['boundary_tokens'] = tokens.reshape(batch_size, query_count, 4, self.hidden_dim)
+                result['boundary_token_valid'] = token_valid.reshape(batch_size, query_count, 4)
+            return result

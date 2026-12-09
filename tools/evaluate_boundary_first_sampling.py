@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.evaluate_query_content_ablation import (
     ImageIdLoader, METRIC_TOLERANCE, SelectionAudit, load_trained_ema, metric_vector,
+    enabled_metric_report as checkpoint_metric_report,
 )
 from tools.query_content_geometry import (
     image_geometry_record, normalized_target, selected_predictions, summarize_geometry,
@@ -37,7 +39,58 @@ def load_component(model, checkpoint_path, component):
                 strict_load=True, state_tensors=len(checkpoint['model']))
 
 
-def compare_sampling(on, off, input_size_hw):
+def install_sampling_scale(model, sampling_scale):
+    """Multiply the head's already bounded pixel output, without changing state."""
+    if not math.isfinite(sampling_scale) or sampling_scale <= 0:
+        raise ValueError('sampling_scale must be finite and positive')
+    if sampling_scale == 1.:
+        return None
+    return model.first_sampling_head.register_forward_hook(
+        lambda _module, _inputs, output: output * sampling_scale)
+
+
+def load_reference_ablation(path, checkpoint_path, component, loaded):
+    """Require the original, successfully reproduced epoch-83 EMA ON/OFF run."""
+    reference = json.loads(Path(path).read_text())
+    source = reference.get('checkpoint_load', {})
+    if (reference.get('passed') is not True or reference.get('sampling_scale', 1.) != 1.
+            or loaded['epoch'] != 83 or source.get('epoch') != 83
+            or component != 'ema' or reference.get('component') != component
+            or source.get('component') != loaded['component']
+            or loaded['component'] != 'ema.module'
+            or not reference.get('checkpoint')
+            or Path(reference['checkpoint']).resolve() != Path(checkpoint_path).resolve()
+            or reference.get('enabled_matches_checkpoint') is not True):
+        raise ValueError('Reference must be a passed alpha=1 epoch-83 EMA ablation of the same checkpoint/component')
+    expected = metric_vector(loaded['expected_metrics'])
+    enabled = metric_vector(reference.get('enabled_metrics', {}))
+    metric_vector(reference.get('disabled_metrics', {}))
+    if max(abs(a - b) for a, b in zip(enabled, expected)) > METRIC_TOLERANCE:
+        raise ValueError('Reference enabled metrics do not reproduce the checkpoint')
+    return reference
+
+
+def enabled_metric_report(enabled, loaded, sampling_scale=1.):
+    required = loaded['reproduction_required'] and sampling_scale == 1.
+    return dict(checkpoint_metric_report(enabled, dict(loaded, reproduction_required=required)),
+                enabled_reproduction_required=required)
+
+
+def reference_metric_report(enabled, disabled, reference):
+    deviations = [abs(a - b) for a, b in zip(metric_vector(disabled),
+                                            metric_vector(reference['disabled_metrics']))]
+    differences = [100 * (a - b) for a, b in zip(metric_vector(enabled),
+                                               metric_vector(reference['enabled_metrics']))]
+    return dict(reference_sampling_scale=1.,
+                reference_enabled_metrics=reference['enabled_metrics'],
+                reference_disabled_metrics=reference['disabled_metrics'],
+                enabled_minus_reference_enabled=dict(zip(('AP', 'AP50', 'AP75', 'APs'), differences[:4]),
+                                                      all_12=differences),
+                disabled_metric_deviations_from_reference=deviations,
+                baseline_reproduced=max(deviations) <= METRIC_TOLERANCE)
+
+
+def compare_sampling(on, off, input_size_hw, max_sampling_delta_pixels=None):
     """Check protected inputs, then measure the actual first stride-8 locations."""
     checks = {key + '_equal': torch.equal(on[key], off[key]) for key in (
         'content', 'boxes_unact', 'selected_indices', 'evidence', 'qpos',
@@ -51,6 +104,9 @@ def compare_sampling(on, off, input_size_hw):
     displacement *= displacement.new_tensor((width, height))
     error = (displacement - on['delta_pixels'].double()).abs()
     checks['actual_delta_matches_requested_pixels'] = bool((error <= PIXEL_TOLERANCE).all())
+    if max_sampling_delta_pixels is not None:
+        checks['sampling_displacement_within_bound'] = bool(
+            (displacement.abs() <= max_sampling_delta_pixels + PIXEL_TOLERANCE).all())
     difference = on['output'].double() - off['output'].double()
     values = dict(
         displacement_l2_px=displacement.norm(dim=-1).mean(dim=(-1, -2)),
@@ -87,8 +143,9 @@ def _cpu(value):
 
 class SamplingCapture:
     """Observe normal AP passes; match only ON coarse boxes and reuse at every stage."""
-    def __init__(self, loader, matcher):
+    def __init__(self, loader, matcher, max_sampling_delta_pixels=None):
         self.loader, self.matcher = loader, matcher
+        self.max_sampling_delta_pixels = max_sampling_delta_pixels
         self.audit = SelectionAudit()
         self.reference, self.records, self.errors, self.batch_checks = [], [], [], []
         self.current = {}
@@ -155,7 +212,8 @@ class SamplingCapture:
                 if (reference['image_ids'] != current['image_ids'] or
                         reference['input_size_hw'] != current['input_size_hw']):
                     raise ValueError('ON/OFF images or input dimensions differ')
-                checks, values = compare_sampling(reference, current, self.loader.input_size_hw)
+                checks, values = compare_sampling(reference, current, self.loader.input_size_hw,
+                                                  self.max_sampling_delta_pixels)
                 self.batch_checks.append(checks)
                 records = stage_geometry_records(self.loader.targets, self.loader.input_size_hw,
                     reference['coarse'], current, reference, reference['indices'])
@@ -207,6 +265,12 @@ def run(args, report):
     from src.misc import dist_utils
     from src.solver.det_engine import evaluate
 
+    sampling_scale = getattr(args, 'sampling_scale', 1.)
+    reference_path = getattr(args, 'reference_ablation', None)
+    if not math.isfinite(sampling_scale) or sampling_scale <= 0:
+        raise ValueError('sampling_scale must be finite and positive')
+    if sampling_scale != 1. and not reference_path:
+        raise ValueError('Non-unit sampling scale requires --reference-ablation')
     dist_utils.setup_distributed(seed=0)
     if dist_utils.get_world_size() != 8:
         raise ValueError('Expected the original eight-GPU validation layout')
@@ -219,6 +283,8 @@ def run(args, report):
         raise ValueError('Expected validation total batch size 32')
     model = cfg.model
     loaded = load_component(model, args.checkpoint, args.component)
+    reference = (load_reference_ablation(reference_path, args.checkpoint, args.component, loaded)
+                 if reference_path else None)
     if (getattr(model, 'first_sampling_head', None) is None or model.frontend.num_queries != 300
             or model.frontend.content_head is not None or getattr(model, 'requires_gt', False)):
         raise ValueError('Expected first sampling head, 300 queries, no content head and GT-free inference')
@@ -228,7 +294,8 @@ def run(args, report):
     loader = DiagnosticLoader(dist_utils.warp_loader(cfg.val_dataloader, shuffle=False))
     if len(loader.loader.dataset) != 548:
         raise ValueError('Expected the complete 548-image validation set')
-    capture = SamplingCapture(loader, criterion.matcher)
+    maximum_pixels = model.first_sampling_head.max_pixels * sampling_scale
+    capture = SamplingCapture(loader, criterion.matcher, maximum_pixels)
     handles = [model.frontend.register_forward_hook(capture.frontend),
                model.decoder.query_pos_head.register_forward_hook(capture.qpos),
                model.register_forward_hook(capture.finish)]
@@ -243,26 +310,36 @@ def run(args, report):
                                          final='Final decoder output boxes'),
                   coordinate_system='GT boxes are resized-image XYXY; orig_size is [W,H]; geometry errors use original-image pixels without clipping',
                   gt_area_source='Original annotation target.area; small<1024, medium[1024,9216), large>=9216',
-                  max_sampling_delta_pixels=model.first_sampling_head.max_pixels)
+                  sampling_scale=sampling_scale,
+                  sampling_scale_placement='Multiply first_sampling_head output after max_pixels * tanh(projection(norm(evidence))); before input-pixel normalization',
+                  original_max_sampling_delta_pixels=model.first_sampling_head.max_pixels,
+                  max_sampling_delta_pixels=maximum_pixels,
+                  reference_ablation=str(Path(reference_path).resolve()) if reference_path else None)
     try:
+        scale_handle = install_sampling_scale(model, sampling_scale)
+        if scale_handle is not None:
+            handles.append(scale_handle)
         model.first_sampling_enabled = True
         enabled, _ = evaluate(model, criterion, postprocessor, loader, cfg.evaluator, device,
                               epoch=loaded['epoch'], use_wandb=False)
         enabled_ids = list(loader.image_ids)
         report['enabled_metrics'] = enabled
-        if loaded['reproduction_required']:
-            deviations = [abs(left-right) for left, right in zip(metric_vector(enabled), metric_vector(loaded['expected_metrics']))]
-            reproduced = all(dist_utils.all_gather(max(deviations) <= METRIC_TOLERANCE))
-            report.update(enabled_metric_deviations=deviations, enabled_matches_checkpoint=reproduced)
+        report.update(enabled_metric_report(enabled, loaded, sampling_scale))
+        if report['enabled_reproduction_required']:
+            reproduced = all(dist_utils.all_gather(report['enabled_matches_checkpoint']))
+            report['enabled_matches_checkpoint'] = reproduced
             if not reproduced:
                 raise RuntimeError('Enabled EMA did not reproduce saved twelve metrics')
-        else:
-            metric_vector(enabled)
-            report.update(enabled_metric_deviations=None, enabled_matches_checkpoint=None)
         capture.begin_disabled()
         model.first_sampling_enabled = False
         disabled, _ = evaluate(model, criterion, postprocessor, loader, cfg.evaluator, device,
                                epoch=loaded['epoch'], use_wandb=False)
+        report['disabled_metrics'] = disabled
+        if reference is not None:
+            report.update(reference_metric_report(enabled, disabled, reference))
+            report['baseline_reproduced'] = all(dist_utils.all_gather(report['baseline_reproduced']))
+            if not report['baseline_reproduced']:
+                raise RuntimeError('Disabled baseline did not reproduce reference twelve metrics')
         differences = [100*(a-b) for a, b in zip(metric_vector(enabled), metric_vector(disabled))]
         local = capture.result()
         local.update(rank=dist_utils.get_rank(), image_order_equal=enabled_ids == loader.image_ids)
@@ -306,10 +383,15 @@ def main():
     parser.add_argument('--config', required=True)
     parser.add_argument('--checkpoint', required=True)
     parser.add_argument('--component', choices=('ema', 'model'), default='ema')
+    parser.add_argument('--sampling-scale', type=float, default=1.,
+                        help='Multiply first head pixel offsets after tanh; default preserves original ON/OFF')
+    parser.add_argument('--reference-ablation',
+                        help='Original passed epoch-83 EMA alpha=1 ablation.json; required for non-unit scale')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     report = dict(passed=False, checkpoint=str(Path(args.checkpoint).resolve()),
                   config=str(Path(args.config).resolve()), component=args.component, seed=0,
+                  sampling_scale=args.sampling_scale,
                   interpretation='Fixed-weight first decoder stride8 sampling offset ON/OFF; original C selection/content/reference and G5 retained. Raw model is the short-screen mechanism observation; EMA reports the training evaluation protocol.')
     failed = False
     try:

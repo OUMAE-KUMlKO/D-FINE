@@ -1,0 +1,32 @@
+{
+  "label": "shared_content",
+  "source": "../..",
+  "config": "configs/query_research/g5_c_shared_ap303292_eval.yml",
+  "checkpoint": "/cluster/home/zzy/D-FINE/desired_results/visdrone_g5_shared_ap30.3292_20261209/training/best_ema.pth",
+  "component": "ema.module",
+  "register_modules": [],
+  "install_hook": "tools.query_boundary_content_live:install_boundary_content",
+  "expected_state_tensors": 1284,
+  "expected_model_type": "DFINEBoundaryScore",
+  "expected_checkpoint_metadata": {
+    "last_epoch": 86,
+    "completed_epochs": 87,
+    "epoch": 86,
+    "cache_mode": "shared_evidence"
+  },
+  "cache_mode": "shared_evidence",
+  "expected_metrics": [
+    0.30329202876939265,
+    0.508870470879514,
+    0.303678039154431,
+    0.21063773019389104,
+    0.42170647175563436,
+    0.5716999535056473,
+    0.1197117069638136,
+    0.3401580974913301,
+    0.44702843645294643,
+    0.3543645149221944,
+    0.5794449399946001,
+    0.7343504934791909
+  ]
+}

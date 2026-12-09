@@ -15,6 +15,7 @@ class LayerStripHeads(nn.Module):
 
     def __init__(self, num_layers, **head_kwargs):
         super().__init__()
+        self.first_layer_enabled = True
         self.heads = nn.ModuleList([
             StripProbabilityHead(**head_kwargs, detach_inputs=False)
             for _ in range(num_layers)
@@ -25,21 +26,29 @@ class LayerStripHeads(nn.Module):
 
     def forward(
         self, layer_index, feature, queries, boxes, image_size, distribution,
-        checkpoint_strips=False,
+        checkpoint_strips=False, return_boundary_tokens=False,
     ):
+        if layer_index == 0 and not self.first_layer_enabled:
+            if return_boundary_tokens:
+                raise ValueError('Query feedback requires the first G5 layer')
+            return distribution['pred_corners']
         head = self.heads[layer_index]
         dn_count = distribution['num_denoising']
         corners = distribution['pred_corners']
         refs = distribution['ref_points']
 
         def calibrate(feature, query, box, prior, reference, up, scale):
+            token_kwargs = {'return_boundary_tokens': True} if return_boundary_tokens else {}
             result = head(feature, query, box, image_size, {
                 'pred_corners': prior, 'ref_points': reference,
                 'up': up, 'reg_scale': scale,
-            })
+            }, **token_kwargs)
             calibrated = result['calibrated_corners'].flatten(-2).to(prior.dtype)
             # Keep logits and decoded boxes consistent when calibration falls back.
-            return torch.where(result['refinement_mask'][..., None], calibrated, prior)
+            corrected = torch.where(result['refinement_mask'][..., None], calibrated, prior)
+            if return_boundary_tokens:
+                return corrected, result['boundary_tokens'], result['boundary_token_valid']
+            return corrected
 
         args = (
             feature, queries[:, dn_count:], boxes[:, dn_count:],
@@ -50,6 +59,9 @@ class LayerStripHeads(nn.Module):
             corrected = checkpoint(calibrate, *args, use_reentrant=False)
         else:
             corrected = calibrate(*args)
+        if return_boundary_tokens:
+            corrected, tokens, token_valid = corrected
+            return torch.cat((corners[:, :dn_count], corrected), dim=1), tokens, token_valid
         return torch.cat((corners[:, :dn_count], corrected), dim=1)
 
 

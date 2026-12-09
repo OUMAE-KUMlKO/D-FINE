@@ -9,7 +9,8 @@ from torch.nn import functional as F
 from ...core import register
 from .all_layer_strip import DFINEAllLayerStrip
 from .query_attention import BoundaryAttentionQueryHead
-from .boundary_sampling import BoundaryFirstSamplingHead
+from .boundary_sampling import BoundaryFirstSamplingHead, BoundaryFirstWeightHead, BoundaryStateSamplingHead
+from .g5_query_feedback import G5QueryFeedbackHead
 
 
 def _gather(values, indices):
@@ -177,6 +178,7 @@ class BoundaryScoreFrontEnd(nn.Module):
         detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
         content_attention=False, content_attention_value_source='evidence', content_attention_fixed_mass=None,
         export_boundary_evidence=False,
+        export_boundary_spatial=False,
     ):
         super().__init__()
         if pool_size < self.num_queries:
@@ -218,7 +220,8 @@ class BoundaryScoreFrontEnd(nn.Module):
         self.normal = normal
         self.use_boundary_score = use_boundary_score
         self.export_boundary_evidence = bool(export_boundary_evidence)
-        if self.export_boundary_evidence and not use_boundary_score:
+        self.export_boundary_spatial = bool(export_boundary_spatial)
+        if (self.export_boundary_evidence or self.export_boundary_spatial) and not use_boundary_score:
             raise ValueError('Selected boundary evidence requires the C boundary scoring front end')
         self.query_conditioned = query_conditioned
         self.content_query_conditioned = bool(content_query_conditioned)
@@ -339,7 +342,7 @@ class BoundaryScoreFrontEnd(nn.Module):
         spatial_samples = spatial_valid = None
         if self.use_boundary_score or self.content_head is not None:
             image_size = (feature.shape[-2] * self.feature_stride, feature.shape[-1] * self.feature_stride)
-            if self.content_spatial_mode == 'none' and not self.content_attention:
+            if self.content_spatial_mode == 'none' and not self.content_attention and not self.export_boundary_spatial:
                 structured_evidence = self._structured_boundary_evidence(
                     feature, boxes.detach(), image_size, pool_memory=pool_memory)
             else:
@@ -371,6 +374,11 @@ class BoundaryScoreFrontEnd(nn.Module):
         if self.export_boundary_evidence:
             pool['selected_boundary_evidence'] = _gather(structured_evidence.flatten(2), selected).reshape(
                 memory.shape[0], self.num_queries, 4, self.normal, self.evidence_dim)
+        if self.export_boundary_spatial:
+            pool['selected_boundary_samples'] = _gather(spatial_samples.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.along, self.normal, self.evidence_dim)
+            pool['selected_boundary_valid'] = _gather(spatial_valid.flatten(2), selected).reshape(
+                memory.shape[0], self.num_queries, 4, self.along, self.normal)
         content = _gather(pool_memory, selected).detach()
         if self.content_attention:
             samples = _gather(spatial_samples.flatten(2), selected).reshape(
@@ -453,6 +461,12 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
         detach_content_evidence=True, content_spatial_mode='none', content_spatial_residual=False,
         content_attention=False, content_attention_value_source='evidence', content_attention_fixed_mass=None,
         first_sampling=False, first_sampling_max_pixels=2.0,
+        second_sampling=False, second_sampling_max_pixels=2.0,
+        second_sampling_stateful=False,
+        first_sampling_query_conditioned=False,
+        first_weighting=False,
+        first_sampling_tangent_detail=False,
+        g5_query_feedback=False,
     ):
         if decoder.num_queries != 300 or decoder.num_layers != 6:
             raise ValueError('Boundary score requires the six-layer, 300-query G5 decoder')
@@ -461,11 +475,27 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
         if first_sampling and (not use_boundary_score or use_query_content or query_conditioned
                                or selection_penalty != 0):
             raise ValueError('First sampling requires original C selection and no content head')
+        if second_sampling and (not first_sampling or content_attention):
+            raise ValueError('Second sampling requires first sampling and no content attention')
+        if second_sampling_stateful and not second_sampling:
+            raise ValueError('State-conditioned sampling requires second sampling')
+        if g5_query_feedback and (not first_sampling or second_sampling or content_attention):
+            raise ValueError('G5 query feedback requires first sampling without second sampling or content attention')
+        if first_weighting and not first_sampling:
+            raise ValueError('First weighting requires first sampling')
+        if first_sampling_tangent_detail and (not first_sampling or first_sampling_query_conditioned
+                                               or second_sampling or first_weighting):
+            raise ValueError('Tangent detail requires first sampling without query conditioning, second sampling or weighting')
         if first_sampling:
             first_attention = decoder.decoder.layers[0].cross_attn
             if (decoder.feat_strides[0] != 8 or first_attention.method != 'default'
                     or first_attention.num_heads != 8 or first_attention.num_points_list[0] != 3):
                 raise ValueError('First sampling requires differentiable stride-8 attention with 8 heads and 3 points')
+        if second_sampling:
+            second_attention = decoder.decoder.layers[1].cross_attn
+            if (second_attention.method != 'default' or second_attention.num_heads != 8
+                    or second_attention.num_points_list[0] != 3):
+                raise ValueError('Second sampling requires differentiable stride-8 attention with 8 heads and 3 points')
         super().__init__(
             backbone, encoder, decoder, feature_level=feature_level, hidden_dim=hidden_dim,
             num_points=num_points, kernel_size=kernel_size, offset_pixels=offset_pixels,
@@ -490,13 +520,32 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             content_attention_value_source=content_attention_value_source,
             content_attention_fixed_mass=content_attention_fixed_mass,
             export_boundary_evidence=first_sampling,
+            export_boundary_spatial=first_sampling_tangent_detail,
         )
         self.first_sampling_enabled = bool(first_sampling)
         self.first_sampling_observer = None
         self.first_sampling_head = (BoundaryFirstSamplingHead(
             evidence_dim=query_evidence_dim, normal_points=query_normal,
             max_pixels=first_sampling_max_pixels,
+            query_conditioned=first_sampling_query_conditioned, query_dim=decoder.hidden_dim,
+            tangent_detail=first_sampling_tangent_detail, along_points=query_along,
         ) if first_sampling else None)
+        self.second_sampling_enabled = bool(second_sampling)
+        self.second_sampling_stateful = bool(second_sampling_stateful)
+        self.second_sampling_observer = None
+        second_head_class = BoundaryStateSamplingHead if second_sampling_stateful else BoundaryFirstSamplingHead
+        second_head_kwargs = {'query_dim': decoder.hidden_dim} if second_sampling_stateful else {}
+        self.second_sampling_head = (second_head_class(
+            evidence_dim=query_evidence_dim, normal_points=query_normal,
+            max_pixels=second_sampling_max_pixels, **second_head_kwargs,
+        ) if second_sampling else None)
+        self.first_weight_enabled = bool(first_weighting)
+        self.first_weight_head = BoundaryFirstWeightHead() if first_weighting else None
+        self.g5_query_feedback_enabled = bool(g5_query_feedback)
+        self.g5_query_feedback_observer = None
+        self.g5_query_feedback_head = (G5QueryFeedbackHead(
+            query_dim=decoder.hidden_dim, token_dim=hidden_dim,
+        ) if g5_query_feedback else None)
 
     def forward(self, images, targets=None):
         features = self.encoder(self.backbone(images))
@@ -504,9 +553,12 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             raise ValueError('feature_level is outside the Encoder output list')
         selected_indices = None
         sampling_offsets = None
+        second_sampling_offsets = None
+        second_sampling_inputs = None
+        weight_bias = None
 
         def initialize(memory, logits, anchors, bbox_head, spatial_shapes):
-            nonlocal selected_indices, sampling_offsets
+            nonlocal selected_indices, sampling_offsets, second_sampling_offsets, second_sampling_inputs, weight_bias
             initialized = self.frontend(
                 memory, logits, anchors, features[0], bbox_head,
                 self.decoder.enc_score_head, spatial_shapes,
@@ -514,26 +566,103 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
             selected_indices = initialized['pool']['selected_local']
             if self.first_sampling_head is not None:
                 evidence = initialized['pool']['selected_boundary_evidence']
+                tangent_detail = None
+                if self.first_sampling_head.tangent_projection is not None:
+                    samples = initialized['pool']['selected_boundary_samples']
+                    valid = initialized['pool']['selected_boundary_valid']
+                    tangent_detail = (samples - evidence.unsqueeze(3)) * valid[..., None]
                 if self.first_sampling_enabled:
-                    delta_pixels = self.first_sampling_head(evidence)
+                    if tangent_detail is not None:
+                        delta_pixels = self.first_sampling_head(evidence, tangent_detail=tangent_detail)
+                    else:
+                        delta_pixels = (self.first_sampling_head(evidence, initialized['content'])
+                            if self.first_sampling_head.query_conditioned else self.first_sampling_head(evidence))
                 else:
                     delta_pixels = evidence.new_zeros((*evidence.shape[:2], 8, 3, 2))
                 # Convert once to input-image units, independently of coarse-box size.
                 sampling_offsets = delta_pixels.float() / delta_pixels.new_tensor(
                     [images.shape[-1], images.shape[-2]], dtype=torch.float32)
+                if self.first_weight_head is not None:
+                    weight_bias = (self.first_weight_head(evidence) if self.first_weight_enabled
+                                   else evidence.new_zeros((*evidence.shape[:2], 8, 3)))
                 if self.first_sampling_observer is not None:
-                    self.first_sampling_observer('sampling_input', {
+                    sampling_input = {
                         'evidence': evidence, 'delta_pixels': delta_pixels,
                         'content': initialized['content'], 'boxes_unact': initialized['boxes_unact'],
                         'selected_indices': selected_indices, 'input_size': images.shape[-2:],
-                    })
+                    }
+                    if self.first_weight_head is not None:
+                        sampling_input['weight_bias'] = weight_bias
+                    if tangent_detail is not None:
+                        sampling_input['tangent_detail'] = tangent_detail
+                    self.first_sampling_observer('sampling_input', sampling_input)
+                if self.second_sampling_head is not None and self.second_sampling_stateful:
+                    second_sampling_inputs = (evidence, initialized['content'], initialized['boxes_unact'])
+                elif self.second_sampling_head is not None:
+                    second_delta_pixels = (self.second_sampling_head(evidence)
+                        if self.second_sampling_enabled else evidence.new_zeros((*evidence.shape[:2], 8, 3, 2)))
+                    second_sampling_offsets = second_delta_pixels.float() / second_delta_pixels.new_tensor(
+                        [images.shape[-1], images.shape[-2]], dtype=torch.float32)
+                    if self.second_sampling_observer is not None:
+                        self.second_sampling_observer('sampling_input', {
+                            'evidence': evidence, 'delta_pixels': second_delta_pixels,
+                            'content': initialized['content'], 'boxes_unact': initialized['boxes_unact'],
+                            'selected_indices': selected_indices, 'input_size': images.shape[-2:],
+                        })
             return initialized
 
+        def second_sampling_refiner(current_query, current_boxes, num_denoising):
+            evidence, content, coarse_unact = second_sampling_inputs
+            query = current_query[:, num_denoising:].detach()
+            boxes = current_boxes[:, num_denoising:].detach()
+            coarse_boxes = coarse_unact.detach().sigmoid()
+            delta_pixels = (self.second_sampling_head(evidence, query, boxes, coarse_boxes)
+                if self.second_sampling_enabled else evidence.new_zeros((*evidence.shape[:2], 8, 3, 2)))
+            offsets = delta_pixels.float() / delta_pixels.new_tensor(
+                [images.shape[-1], images.shape[-2]], dtype=torch.float32)
+            if self.second_sampling_observer is not None:
+                self.second_sampling_observer('sampling_input', {
+                    'evidence': evidence, 'delta_pixels': delta_pixels,
+                    'content': content, 'boxes_unact': coarse_unact,
+                    'selected_indices': selected_indices, 'input_size': images.shape[-2:],
+                    'current_query': query, 'current_boxes': boxes, 'coarse_boxes': coarse_boxes,
+                })
+            if num_denoising:
+                offsets = torch.cat((offsets.new_zeros((offsets.shape[0], num_denoising,
+                                                       *offsets.shape[2:])), offsets), dim=1)
+            return offsets
+
+        feedback_tokens = feedback_token_valid = None
+
         def refine(layer_index, queries, boxes, distribution):
-            return self.refiner(
+            nonlocal feedback_tokens, feedback_token_valid
+            export = layer_index == 0 and self.g5_query_feedback_head is not None
+            result = self.refiner(
                 layer_index, features[self.feature_level], queries, boxes,
                 images.shape[-2:], distribution, self.checkpoint_strips,
+                return_boundary_tokens=export,
             )
+            if export:
+                corners, tokens, feedback_token_valid = result
+                feedback_tokens = tokens.detach()
+                return corners
+            return result
+
+        def feedback_query(query, num_denoising):
+            original = query[:, num_denoising:]
+            if self.g5_query_feedback_enabled:
+                updated, attention = self.g5_query_feedback_head(
+                    original, feedback_tokens, feedback_token_valid, return_attention=True,
+                )
+            else:
+                updated, attention = original, None
+            if self.g5_query_feedback_observer is not None:
+                self.g5_query_feedback_observer({
+                    'original_query': original, 'updated_query': updated,
+                    'tokens': feedback_tokens, 'attention': attention,
+                    'token_valid': feedback_token_valid,
+                })
+            return torch.cat((query[:, :num_denoising], updated), dim=1) if num_denoising else updated
 
         # Targets are passed only to the decoder's native denoising mechanism.
         sampling_kwargs = {}
@@ -542,6 +671,16 @@ class DFINEBoundaryScore(DFINEAllLayerStrip):
                 'first_sampling_provider': lambda: sampling_offsets,
                 'first_sampling_observer': self.first_sampling_observer,
             }
+        if self.second_sampling_head is not None:
+            sampling_kwargs.update(
+                second_sampling_provider=None if self.second_sampling_stateful else lambda: second_sampling_offsets,
+                second_sampling_refiner=second_sampling_refiner if self.second_sampling_stateful else None,
+                second_sampling_observer=self.second_sampling_observer,
+            )
+        if self.first_weight_head is not None:
+            sampling_kwargs['first_weight_provider'] = lambda: weight_bias
+        if self.g5_query_feedback_head is not None:
+            sampling_kwargs['g5_query_feedback'] = feedback_query
         output = self.decoder(features, targets, distribution_refiner=refine,
                               query_initializer=initialize, **sampling_kwargs)
         if self.training:
