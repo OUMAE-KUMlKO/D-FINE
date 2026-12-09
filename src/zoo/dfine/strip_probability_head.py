@@ -10,6 +10,14 @@ from .dfine_utils import distance2bbox, weighting_function
 from .pred_strip_head import PredictionStripHead, encode_distribution_candidates
 
 
+def _source_finite(source):
+    return torch.isfinite(source).flatten(1).all(-1)
+
+
+def _sanitize_source(source):
+    return torch.where(torch.isfinite(source), source, torch.zeros_like(source))
+
+
 class StripProbabilityHead(nn.Module):
     """Predict shared scalar logit residuals without removing original bins."""
 
@@ -119,7 +127,7 @@ class StripProbabilityHead(nn.Module):
             ).reshape(n, 4, k)
             logits_finite = torch.isfinite(logits).flatten(1).all(-1)
             prior = torch.where(logits_finite[:, None, None], logits, torch.zeros_like(logits))
-            feature_finite = torch.isfinite(source).flatten(1).all(-1)
+            feature_finite = _source_finite(source)
             input_valid = (
                 distribution_valid & candidate_valid.any(-1).all(-1)
                 & torch.isfinite(original).all(-1) & (original[:, 2:] > 0).all(-1)
@@ -143,7 +151,7 @@ class StripProbabilityHead(nn.Module):
 
             # Sanitize frozen inputs before trainable layers, including queries
             # that will ultimately be masked out of the residual and loss.
-            source = torch.where(torch.isfinite(source), source, torch.zeros_like(source))
+            source = _sanitize_source(source)
             safe_query = torch.where(input_valid[:, None], query, torch.zeros_like(query))
             safe_boxes = torch.where(
                 input_valid[:, None], original, original.new_tensor([0, 0, 1, 1])
