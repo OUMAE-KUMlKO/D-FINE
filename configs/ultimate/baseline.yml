@@ -1,0 +1,7 @@
+__include__:
+- common.yml
+ablation:
+  variant: baseline
+output_dir: ./output/ultimate/baseline
+summary_dir: ./output/ultimate/baseline/summary
+exp_name: dfine_ultimate_baseline

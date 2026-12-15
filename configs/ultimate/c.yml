@@ -1,0 +1,7 @@
+__include__:
+- common.yml
+ablation:
+  variant: c
+output_dir: ./output/ultimate/c
+summary_dir: ./output/ultimate/c/summary
+exp_name: dfine_ultimate_c
