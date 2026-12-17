@@ -1,0 +1,91 @@
+{
+  "groups": {
+    "all": {
+      "n": 5893,
+      "donor_old_best": 474,
+      "all": {
+        "edges": 23572,
+        "initial_mae_delta": 0.7553075551986694,
+        "better": 9160,
+        "worse": 14411,
+        "toward_final_error": 0.014832166954874992,
+        "desired_dot": 4292.72216796875
+      },
+      "agree": {
+        "edges": 3427,
+        "initial_mae_delta": -0.019136806949973106,
+        "better": 2280,
+        "worse": 1147,
+        "toward_final_error": 0.20403458178043365,
+        "desired_dot": 230.76046752929688
+      },
+      "oracle": {
+        "edges": 9160,
+        "initial_mae_delta": -0.4361318051815033,
+        "better": 9160,
+        "worse": 0,
+        "toward_final_error": 0.5412961840629578,
+        "desired_dot": 35417.890625
+      }
+    },
+    "small": {
+      "n": 4123,
+      "donor_old_best": 378,
+      "all": {
+        "edges": 16492,
+        "initial_mae_delta": 0.584196925163269,
+        "better": 6455,
+        "worse": 10036,
+        "toward_final_error": 0.015427605248987675,
+        "desired_dot": 1690.810302734375
+      },
+      "agree": {
+        "edges": 2815,
+        "initial_mae_delta": -0.023130644112825394,
+        "better": 1906,
+        "worse": 909,
+        "toward_final_error": 0.19405782222747803,
+        "desired_dot": 191.90078735351562
+      },
+      "oracle": {
+        "edges": 6455,
+        "initial_mae_delta": -0.36959338188171387,
+        "better": 6455,
+        "worse": 0,
+        "toward_final_error": 0.562701940536499,
+        "desired_dot": 16393.1640625
+      }
+    },
+    "lost75_small": {
+      "n": 112,
+      "donor_old_best": 85,
+      "all": {
+        "edges": 448,
+        "initial_mae_delta": -0.22049692273139954,
+        "better": 255,
+        "worse": 193,
+        "toward_final_error": 0.3181487023830414,
+        "desired_dot": 1027.8150634765625
+      },
+      "agree": {
+        "edges": 71,
+        "initial_mae_delta": -0.030297918245196342,
+        "better": 48,
+        "worse": 23,
+        "toward_final_error": 0.4651544392108917,
+        "desired_dot": 10.499813079833984
+      },
+      "oracle": {
+        "edges": 255,
+        "initial_mae_delta": -0.7705827355384827,
+        "better": 255,
+        "worse": 0,
+        "toward_final_error": 0.6400026082992554,
+        "desired_dot": 1353.101318359375
+      }
+    }
+  },
+  "pairs": 14264,
+  "edges": 7922,
+  "method": "One highest C removed donor for each retained leader. Masks use the two frozen 24963 predictions. Oracle uses GT per side only for diagnosis. MAE in input pixels on fixed best static same-class slot with IoU >= .5. No new decoder pass."
+}

@@ -18,6 +18,37 @@ def _sanitize_source(source):
     return torch.where(torch.isfinite(source), source, torch.zeros_like(source))
 
 
+def _build_score_inputs(candidate_features, query_features, edge_features,
+                        positions, safe_boxes, prior, query_fusion, use_log_prior):
+    """Original per-candidate tensor operations, without module dispatch."""
+    edges = torch.cat((
+        safe_boxes[:, :2] - safe_boxes[:, 2:] / 2,
+        safe_boxes[:, :2] + safe_boxes[:, 2:] / 2,
+    ), -1)
+    normal_scale = safe_boxes[:, 2:].repeat(1, 2)
+    offsets = ((positions - edges[..., None]) / normal_scale[..., None]).nan_to_num(
+        nan=0.0, posinf=0.0, neginf=0.0
+    )
+    if query_fusion == "channel_gate":
+        candidate_features = candidate_features * (1.0 + query_features.tanh())
+        input_features = (candidate_features, edge_features, offsets[..., None])
+    else:
+        input_features = (
+            candidate_features, query_features, edge_features, offsets[..., None],
+        )
+    if use_log_prior:
+        log_prior = prior.log_softmax(-1).nan_to_num(nan=0.0, posinf=0.0, neginf=0.0)
+        input_features += (log_prior[..., None],)
+    inputs = torch.cat(input_features, -1)
+    return inputs, candidate_features
+
+
+def _apply_score_residual(prior, delta, candidate_valid, input_valid, zero):
+    """Keep the original mask and addition order before probability decoding."""
+    correction_valid = candidate_valid & input_valid[:, None, None]
+    return prior + torch.where(correction_valid, delta, torch.zeros_like(delta)) + zero
+
+
 class StripProbabilityHead(nn.Module):
     """Predict shared scalar logit residuals without removing original bins."""
 
@@ -116,7 +147,11 @@ class StripProbabilityHead(nn.Module):
             query = query_input.float().reshape(n, self.query_dim)
             source = source_input.float()
             positions, _, distribution_valid = PredictionStripHead._distribution_geometry(
-                flat_distribution, n, feature_map.device
+                flat_distribution, n, feature_map.device,
+                return_probabilities=not (
+                    getattr(self, '_omit_geometry_probabilities', False)
+                    and not self.training and not torch.is_grad_enabled()
+                ),
             )
             grid, point_valid, candidate_valid = PredictionStripHead._candidate_grid(
                 self, positions, original, distribution_valid, image_size
@@ -165,29 +200,12 @@ class StripProbabilityHead(nn.Module):
             query_features = self.query_projection(safe_query)[:, None, None].expand(n, 4, k, -1)
             edge_features = self.edge_embedding(torch.arange(4, device=feature_map.device))
             edge_features = edge_features[None, :, None].expand(n, 4, k, -1)
-            edges = torch.cat((
-                safe_boxes[:, :2] - safe_boxes[:, 2:] / 2,
-                safe_boxes[:, :2] + safe_boxes[:, 2:] / 2,
-            ), -1)
-            normal_scale = safe_boxes[:, 2:].repeat(1, 2)
-            offsets = ((positions - edges[..., None]) / normal_scale[..., None]).nan_to_num(
-                nan=0.0, posinf=0.0, neginf=0.0
+            inputs, candidate_features = _build_score_inputs(
+                candidate_features, query_features, edge_features, positions,
+                safe_boxes, prior, self.query_fusion, self.use_log_prior,
             )
-            if self.query_fusion == "channel_gate":
-                candidate_features = candidate_features * (1.0 + query_features.tanh())
-                input_features = (candidate_features, edge_features, offsets[..., None])
-            else:
-                input_features = (
-                    candidate_features, query_features, edge_features,
-                    offsets[..., None],
-                )
-            if self.use_log_prior:
-                log_prior = prior.log_softmax(-1).nan_to_num(nan=0.0, posinf=0.0, neginf=0.0)
-                input_features += (log_prior[..., None],)
-            inputs = torch.cat(input_features, -1)
             delta = self.score_head(inputs).squeeze(-1)
-            correction_valid = candidate_valid & input_valid[:, None, None]
-            calibrated = prior + torch.where(correction_valid, delta, torch.zeros_like(delta)) + zero
+            calibrated = _apply_score_residual(prior, delta, candidate_valid, input_valid, zero)
 
             # Invalid rows use finite decode inputs. Their original boxes are
             # restored below; valid rows always decode, including at zero init.

@@ -1,0 +1,80 @@
+{
+  "images": 548,
+  "sources": [
+    "/cluster/home/zzy/D-FINE/output/c_query_contribution_diagnostic_20261215",
+    "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+    "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt"
+  ],
+  "protocol": "COCO maxDets100, same image/class, descending greedy disjoint adjacent pairs, final probability gap <=0.01 before considering TP/FP, ignore excluded, one TP and one FP. Fraction scoring TP higher, ties count half. Class refers to the final detection class.",
+  "limitation": "Conditional association only. COCO matching itself uses the final ordering. No new AP or model forward.",
+  "rows": {
+    "all@0.5": {
+      "pairs": 5719,
+      "images": 516,
+      "win_rate": {
+        "final": 0.5247420877775835,
+        "native_max": 0.5320860290260535,
+        "c_max": 0.5263157894736842,
+        "native_class": 0.5207204056653261,
+        "c_class": 0.5226438188494492,
+        "native_final_iou": 0.49868858191991605,
+        "geometry_final_iou": 0.4950166112956811,
+        "geometry_native_iou": 0.4703619513901032,
+        "geometry_iou_gain": 0.5035845427522294
+      },
+      "c_max_better": 729,
+      "native_max_better": 762
+    },
+    "all@0.75": {
+      "pairs": 3869,
+      "images": 518,
+      "win_rate": {
+        "final": 0.5104678211424141,
+        "native_max": 0.5399327991729129,
+        "c_max": 0.5458774877229258,
+        "native_class": 0.5342465753424658,
+        "c_class": 0.543292840527268,
+        "native_final_iou": 0.5277849573533213,
+        "geometry_final_iou": 0.5252003101576634,
+        "geometry_native_iou": 0.5086585681054536,
+        "geometry_iou_gain": 0.5104678211424141
+      },
+      "c_max_better": 496,
+      "native_max_better": 473
+    },
+    "small@0.5": {
+      "pairs": 4122,
+      "images": 479,
+      "win_rate": {
+        "final": 0.5237748665696264,
+        "native_max": 0.5315380883066473,
+        "c_max": 0.5118874332848132,
+        "native_class": 0.519650655021834,
+        "c_class": 0.5080058224163028,
+        "native_final_iou": 0.4961183891314896,
+        "geometry_final_iou": 0.49296458030082485,
+        "geometry_native_iou": 0.4742843279961184,
+        "geometry_iou_gain": 0.502426006792819
+      },
+      "c_max_better": 515,
+      "native_max_better": 596
+    },
+    "small@0.75": {
+      "pairs": 2437,
+      "images": 459,
+      "win_rate": {
+        "final": 0.5145670906852687,
+        "native_max": 0.5305703734099303,
+        "c_max": 0.5293393516618794,
+        "native_class": 0.5190808370947887,
+        "c_class": 0.5301600328272467,
+        "native_final_iou": 0.5186704965121051,
+        "geometry_final_iou": 0.5125153877718507,
+        "geometry_native_iou": 0.512105047189167,
+        "geometry_iou_gain": 0.5080016413623307
+      },
+      "c_max_better": 314,
+      "native_max_better": 317
+    }
+  }
+}

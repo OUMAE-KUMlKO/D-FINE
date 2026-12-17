@@ -1,0 +1,82 @@
+{
+  "records": [
+    "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+    "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt"
+  ],
+  "images": 548,
+  "cases": {
+    "duplicate_novel": {
+      "changes": 47339,
+      "images": 548,
+      "displaced_matched_small": 2342,
+      "added_matched_small": 1025,
+      "final_alone_0.5": 1575,
+      "final_alone_small_0.5": 809,
+      "box_small_gained_0.5": 462,
+      "box_small_lost_0.5": 654,
+      "class_small_gained_0.5": 320,
+      "class_small_lost_0.5": 568,
+      "final_alone_0.75": 1470,
+      "final_alone_small_0.75": 710,
+      "box_small_gained_0.75": 41,
+      "box_small_lost_0.75": 1166,
+      "class_small_gained_0.75": 27,
+      "class_small_lost_0.75": 1005
+    },
+    "duplicate_next": {
+      "changes": 47339,
+      "images": 548,
+      "displaced_matched_small": 2342,
+      "added_matched_small": 969,
+      "final_alone_0.5": 1575,
+      "final_alone_small_0.5": 809,
+      "box_small_gained_0.5": 433,
+      "box_small_lost_0.5": 619,
+      "class_small_gained_0.5": 385,
+      "class_small_lost_0.5": 541,
+      "final_alone_0.75": 1470,
+      "final_alone_small_0.75": 710,
+      "box_small_gained_0.75": 118,
+      "box_small_lost_0.75": 1161,
+      "class_small_gained_0.75": 83,
+      "class_small_lost_0.75": 1002
+    },
+    "tail_novel": {
+      "changes": 47339,
+      "images": 548,
+      "displaced_matched_small": 1681,
+      "added_matched_small": 1025,
+      "final_alone_0.5": 724,
+      "final_alone_small_0.5": 625,
+      "box_small_gained_0.5": 462,
+      "box_small_lost_0.5": 788,
+      "class_small_gained_0.5": 320,
+      "class_small_lost_0.5": 700,
+      "final_alone_0.75": 292,
+      "final_alone_small_0.75": 227,
+      "box_small_gained_0.75": 41,
+      "box_small_lost_0.75": 272,
+      "class_small_gained_0.75": 27,
+      "class_small_lost_0.75": 199
+    },
+    "tail_next": {
+      "changes": 47339,
+      "images": 548,
+      "displaced_matched_small": 1681,
+      "added_matched_small": 969,
+      "final_alone_0.5": 724,
+      "final_alone_small_0.5": 625,
+      "box_small_gained_0.5": 433,
+      "box_small_lost_0.5": 693,
+      "class_small_gained_0.5": 385,
+      "class_small_lost_0.5": 645,
+      "final_alone_0.75": 292,
+      "final_alone_small_0.75": 227,
+      "box_small_gained_0.75": 118,
+      "box_small_lost_0.75": 267,
+      "class_small_gained_0.75": 83,
+      "class_small_lost_0.75": 199
+    }
+  },
+  "definition": "Final alone removes the old slots at fixed native budgets. Newly selected slots have not run through the decoder. Not AP."
+}

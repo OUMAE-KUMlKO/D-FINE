@@ -1,0 +1,149 @@
+{
+  "groups": {
+    "all": {
+      "n": 19241,
+      "attention": {
+        "mean_iou_delta": -0.0020413624588400126,
+        "mae_delta": 0.010059886611998081,
+        "more": 8115,
+        "less": 11126,
+        "threshold_net": -918
+      },
+      "coordinate": {
+        "mean_iou_delta": -0.00017722924530971795,
+        "mae_delta": -0.004552887286990881,
+        "more": 9833,
+        "less": 9408,
+        "threshold_net": -223
+      },
+      "joint": {
+        "mean_iou_delta": 0.00035947703872807324,
+        "mae_delta": -0.0028040825854986906,
+        "more": 10194,
+        "less": 9047,
+        "threshold_net": 97
+      }
+    },
+    "imprecise": {
+      "n": 9612,
+      "attention": {
+        "mean_iou_delta": -0.0018847676692530513,
+        "mae_delta": 0.01065088715404272,
+        "more": 4013,
+        "less": 5599,
+        "threshold_net": -294
+      },
+      "coordinate": {
+        "mean_iou_delta": 0.0013874631840735674,
+        "mae_delta": -0.010221699252724648,
+        "more": 5198,
+        "less": 4414,
+        "threshold_net": 361
+      },
+      "joint": {
+        "mean_iou_delta": 0.0009472053498029709,
+        "mae_delta": -0.005011438392102718,
+        "more": 5217,
+        "less": 4395,
+        "threshold_net": 303
+      }
+    },
+    "precise": {
+      "n": 9629,
+      "attention": {
+        "mean_iou_delta": -0.002197680762037635,
+        "mae_delta": 0.009469928219914436,
+        "more": 4102,
+        "less": 5527,
+        "threshold_net": -624
+      },
+      "coordinate": {
+        "mean_iou_delta": -0.0017391591100022197,
+        "mae_delta": 0.001105917734093964,
+        "more": 4635,
+        "less": 4994,
+        "threshold_net": -584
+      },
+      "joint": {
+        "mean_iou_delta": -0.00022721361892763525,
+        "mae_delta": -0.0006006238982081413,
+        "more": 4977,
+        "less": 4652,
+        "threshold_net": -206
+      }
+    },
+    "under8": {
+      "n": 3339,
+      "attention": {
+        "mean_iou_delta": -0.0067671542055904865,
+        "mae_delta": 0.020293541252613068,
+        "more": 1074,
+        "less": 2265,
+        "threshold_net": -475
+      },
+      "coordinate": {
+        "mean_iou_delta": 0.0036405527498573065,
+        "mae_delta": -0.013455559499561787,
+        "more": 1934,
+        "less": 1405,
+        "threshold_net": 213
+      },
+      "joint": {
+        "mean_iou_delta": 0.002328491071239114,
+        "mae_delta": -0.00679755350574851,
+        "more": 1970,
+        "less": 1369,
+        "threshold_net": 134
+      }
+    },
+    "8to16": {
+      "n": 10845,
+      "attention": {
+        "mean_iou_delta": -0.001464245025999844,
+        "mae_delta": 0.00945207104086876,
+        "more": 4639,
+        "less": 6206,
+        "threshold_net": -420
+      },
+      "coordinate": {
+        "mean_iou_delta": -0.0009538210579194129,
+        "mae_delta": -0.0035660068970173597,
+        "more": 5481,
+        "less": 5364,
+        "threshold_net": -292
+      },
+      "joint": {
+        "mean_iou_delta": 7.045469828881323e-05,
+        "mae_delta": -0.0026219780556857586,
+        "more": 5710,
+        "less": 5135,
+        "threshold_net": 5
+      }
+    },
+    "over16": {
+      "n": 5057,
+      "attention": {
+        "mean_iou_delta": -0.00015870839706622064,
+        "mae_delta": 0.004606373142451048,
+        "more": 2402,
+        "less": 2655,
+        "threshold_net": -23
+      },
+      "coordinate": {
+        "mean_iou_delta": -0.0010325658367946744,
+        "mae_delta": -0.0007911101565696299,
+        "more": 2418,
+        "less": 2639,
+        "threshold_net": -144
+      },
+      "joint": {
+        "mean_iou_delta": -0.0003207860281690955,
+        "mae_delta": -0.0005578346317633986,
+        "more": 2514,
+        "less": 2543,
+        "threshold_net": -42
+      }
+    }
+  },
+  "definition": "Per GT, fixed original budgeted best slot. Size uses sqrt(area) in 640 input. Net counts thresholds .50 through .95 equally per object, no rematching; not COCO AP."
+}

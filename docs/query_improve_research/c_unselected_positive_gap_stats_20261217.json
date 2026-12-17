@@ -1,0 +1,396 @@
+{
+  "images": 548,
+  "matching_cache": "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+  "final_cache": "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt",
+  "candidate_identity_and_original_predictions_exact": true,
+  "correspondence": "Original C pool Hungarian matching, unique candidate and GT; unselected means absent from actual C Top300.",
+  "coverage": "Any original final selected query can cover the GT; no one-to-one final matching. GT-class coverage uses actual global(class,query)Top300 then per-class100. Small uses original annotation area.",
+  "score_gap": "Actual original C max logit cutoff minus candidate max logit; rank gap=1-based C rank minus300.",
+  "limitation": "Unselected candidate final utility is unobserved. Good coarse IoU/class does not prove recovery or a beneficial query replacement. Missing coverage is not COCO AP.",
+  "summary": {
+    "all": {
+      "gt": 38759,
+      "pool_matched": 38759,
+      "final_uncovered": {
+        "geometry_0.5": 6352,
+        "geometry_0.75": 18020,
+        "top300_per_class100_0.5": 8168,
+        "top300_per_class100_0.75": 19393
+      },
+      "unselected_pool_matched_gt": 2904,
+      "unselected_fraction_of_pool_matched": 0.07492453365669909,
+      "all_unselected_candidates": {
+        "count": 2904,
+        "coarse_iou": {
+          "mean": 0.45347335401419825,
+          "median": 0.47229435051879737,
+          "p90": 0.7195436523326475
+        },
+        "coarse_iou_ge_0_5": 1309,
+        "coarse_iou_ge_0_75": 197,
+        "c_class_correct": 1785,
+        "c_class_correct_rate": 0.6146694421768188,
+        "c_gt_sigmoid_mean": 0.16292674839496613,
+        "c_max_sigmoid_mean": 0.18315842747688293,
+        "rank_gap_below_300": {
+          "mean": 151.67665289256198,
+          "median": 112.0,
+          "p90": 347.0
+        },
+        "max_logit_gap_below_cutoff": {
+          "mean": 0.4375080762241169,
+          "median": 0.33265650272369385,
+          "p90": 0.959580147266388
+        },
+        "coarse_iou_ge_0_5_and_c_class_correct": 865,
+        "good_geometry_and_class_rank_gap": {
+          "mean": 138.68323699421964,
+          "median": 100.0,
+          "p90": 321.6
+        }
+      },
+      "coverage": {
+        "geometry": {
+          "0.5": {
+            "covered": 390,
+            "uncovered": 2514,
+            "covered_fraction": 0.13429752066115702,
+            "fraction_of_all_final_misses": 0.3957808564231738,
+            "uncovered_candidates": {
+              "count": 2514,
+              "coarse_iou": {
+                "mean": 0.4231989502743282,
+                "median": 0.434961944328386,
+                "p90": 0.6802774779493713
+              },
+              "coarse_iou_ge_0_5": 967,
+              "coarse_iou_ge_0_75": 100,
+              "c_class_correct": 1534,
+              "c_class_correct_rate": 0.6101830005645752,
+              "c_gt_sigmoid_mean": 0.15867120027542114,
+              "c_max_sigmoid_mean": 0.1792362481355667,
+              "rank_gap_below_300": {
+                "mean": 158.2255369928401,
+                "median": 119.5,
+                "p90": 357.0
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.46101500310875065,
+                "median": 0.35790038108825684,
+                "p90": 0.9911778450012207
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 642,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 149.3551401869159,
+                "median": 113.0,
+                "p90": 338.69999999999993
+              }
+            }
+          },
+          "0.75": {
+            "covered": 53,
+            "uncovered": 2851,
+            "covered_fraction": 0.01825068870523416,
+            "fraction_of_all_final_misses": 0.15821309655937846,
+            "uncovered_candidates": {
+              "count": 2851,
+              "coarse_iou": {
+                "mean": 0.44821477682856686,
+                "median": 0.4658906138398032,
+                "p90": 0.708142372508313
+              },
+              "coarse_iou_ge_0_5": 1258,
+              "coarse_iou_ge_0_75": 171,
+              "c_class_correct": 1748,
+              "c_class_correct_rate": 0.6131182312965393,
+              "c_gt_sigmoid_mean": 0.1620464026927948,
+              "c_max_sigmoid_mean": 0.18242968618869781,
+              "rank_gap_below_300": {
+                "mean": 152.62714836899335,
+                "median": 114.0,
+                "p90": 348.0
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.4407002449202897,
+                "median": 0.3374030590057373,
+                "p90": 0.9644522666931152
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 829,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 140.21230398069963,
+                "median": 101.0,
+                "p90": 323.0
+              }
+            }
+          }
+        },
+        "top300_per_class100": {
+          "0.5": {
+            "covered": 244,
+            "uncovered": 2660,
+            "covered_fraction": 0.08402203856749312,
+            "fraction_of_all_final_misses": 0.3256611165523996,
+            "uncovered_candidates": {
+              "count": 2660,
+              "coarse_iou": {
+                "mean": 0.4358060875191007,
+                "median": 0.4511949676920819,
+                "p90": 0.6941343968298207
+              },
+              "coarse_iou_ge_0_5": 1101,
+              "coarse_iou_ge_0_75": 129,
+              "c_class_correct": 1592,
+              "c_class_correct_rate": 0.5984962582588196,
+              "c_gt_sigmoid_mean": 0.15899385511875153,
+              "c_max_sigmoid_mean": 0.18036571145057678,
+              "rank_gap_below_300": {
+                "mean": 156.35,
+                "median": 117.0,
+                "p90": 354.0999999999999
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.45333386659622193,
+                "median": 0.3493465781211853,
+                "p90": 0.9862281918525695
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 696,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 147.06034482758622,
+                "median": 109.0,
+                "p90": 337.0
+              }
+            }
+          },
+          "0.75": {
+            "covered": 38,
+            "uncovered": 2866,
+            "covered_fraction": 0.013085399449035813,
+            "fraction_of_all_final_misses": 0.14778528334966226,
+            "uncovered_candidates": {
+              "count": 2866,
+              "coarse_iou": {
+                "mean": 0.44958002978080736,
+                "median": 0.46756496694662664,
+                "p90": 0.7108318331330555
+              },
+              "coarse_iou_ge_0_5": 1273,
+              "coarse_iou_ge_0_75": 176,
+              "c_class_correct": 1756,
+              "c_class_correct_rate": 0.6127006411552429,
+              "c_gt_sigmoid_mean": 0.1622745245695114,
+              "c_max_sigmoid_mean": 0.1826346516609192,
+              "rank_gap_below_300": {
+                "mean": 152.28785764131194,
+                "median": 113.0,
+                "p90": 347.5
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.4395983920842721,
+                "median": 0.33547115325927734,
+                "p90": 0.9617877006530762
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 837,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 139.81959378733572,
+                "median": 101.0,
+                "p90": 322.4
+              }
+            }
+          }
+        }
+      }
+    },
+    "small": {
+      "gt": 26575,
+      "pool_matched": 26575,
+      "final_uncovered": {
+        "geometry_0.5": 5936,
+        "geometry_0.75": 16073,
+        "top300_per_class100_0.5": 7334,
+        "top300_per_class100_0.75": 16946
+      },
+      "unselected_pool_matched_gt": 2590,
+      "unselected_fraction_of_pool_matched": 0.09746001881467545,
+      "all_unselected_candidates": {
+        "count": 2590,
+        "coarse_iou": {
+          "mean": 0.43472109696212113,
+          "median": 0.4494743754471199,
+          "p90": 0.6967305341404073
+        },
+        "coarse_iou_ge_0_5": 1066,
+        "coarse_iou_ge_0_75": 135,
+        "c_class_correct": 1601,
+        "c_class_correct_rate": 0.6181467175483704,
+        "c_gt_sigmoid_mean": 0.1653302162885666,
+        "c_max_sigmoid_mean": 0.1851685792207718,
+        "rank_gap_below_300": {
+          "mean": 150.35328185328186,
+          "median": 111.0,
+          "p90": 346.0
+        },
+        "max_logit_gap_below_cutoff": {
+          "mean": 0.43485186877858223,
+          "median": 0.32829904556274414,
+          "p90": 0.9556189775466919
+        },
+        "coarse_iou_ge_0_5_and_c_class_correct": 712,
+        "good_geometry_and_class_rank_gap": {
+          "mean": 136.3328651685393,
+          "median": 100.0,
+          "p90": 319.1999999999998
+        }
+      },
+      "coverage": {
+        "geometry": {
+          "0.5": {
+            "covered": 301,
+            "uncovered": 2289,
+            "covered_fraction": 0.11621621621621622,
+            "fraction_of_all_final_misses": 0.3856132075471698,
+            "uncovered_candidates": {
+              "count": 2289,
+              "coarse_iou": {
+                "mean": 0.4089748014566665,
+                "median": 0.4177187389876409,
+                "p90": 0.6659020974875361
+              },
+              "coarse_iou_ge_0_5": 813,
+              "coarse_iou_ge_0_75": 70,
+              "c_class_correct": 1411,
+              "c_class_correct_rate": 0.616426408290863,
+              "c_gt_sigmoid_mean": 0.1613733470439911,
+              "c_max_sigmoid_mean": 0.18152466416358948,
+              "rank_gap_below_300": {
+                "mean": 156.2009611183923,
+                "median": 117.0,
+                "p90": 356.2000000000003
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.455582438831821,
+                "median": 0.3491072654724121,
+                "p90": 0.987010169029236
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 550,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 144.24,
+                "median": 109.0,
+                "p90": 327.60000000000014
+              }
+            }
+          },
+          "0.75": {
+            "covered": 33,
+            "uncovered": 2557,
+            "covered_fraction": 0.012741312741312742,
+            "fraction_of_all_final_misses": 0.15908666708144092,
+            "uncovered_candidates": {
+              "count": 2557,
+              "coarse_iou": {
+                "mean": 0.4309484845171844,
+                "median": 0.4454089456151414,
+                "p90": 0.692319327155896
+              },
+              "coarse_iou_ge_0_5": 1035,
+              "coarse_iou_ge_0_75": 121,
+              "c_class_correct": 1578,
+              "c_class_correct_rate": 0.6171294450759888,
+              "c_gt_sigmoid_mean": 0.16459980607032776,
+              "c_max_sigmoid_mean": 0.18456944823265076,
+              "rank_gap_below_300": {
+                "mean": 150.93234258897144,
+                "median": 112.0,
+                "p90": 347.0
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.4369562531897553,
+                "median": 0.3322463035583496,
+                "p90": 0.9590669393539428
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 690,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 137.24347826086955,
+                "median": 100.0,
+                "p90": 321.0
+              }
+            }
+          }
+        },
+        "top300_per_class100": {
+          "0.5": {
+            "covered": 191,
+            "uncovered": 2399,
+            "covered_fraction": 0.07374517374517374,
+            "fraction_of_all_final_misses": 0.3271066266703027,
+            "uncovered_candidates": {
+              "count": 2399,
+              "coarse_iou": {
+                "mean": 0.41988078060127537,
+                "median": 0.42988155048821325,
+                "p90": 0.6801671646994863
+              },
+              "coarse_iou_ge_0_5": 911,
+              "coarse_iou_ge_0_75": 92,
+              "c_class_correct": 1452,
+              "c_class_correct_rate": 0.605252206325531,
+              "c_gt_sigmoid_mean": 0.1620885580778122,
+              "c_max_sigmoid_mean": 0.1829233467578888,
+              "rank_gap_below_300": {
+                "mean": 154.36473530637767,
+                "median": 115.0,
+                "p90": 353.0
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.4482960726828215,
+                "median": 0.3419562578201294,
+                "p90": 0.9727699279785158
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 587,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 142.8977853492334,
+                "median": 104.0,
+                "p90": 326.4
+              }
+            }
+          },
+          "0.75": {
+            "covered": 23,
+            "uncovered": 2567,
+            "covered_fraction": 0.00888030888030888,
+            "fraction_of_all_final_misses": 0.15148117549864273,
+            "uncovered_candidates": {
+              "count": 2567,
+              "coarse_iou": {
+                "mean": 0.4321590759646167,
+                "median": 0.4474528030134322,
+                "p90": 0.6930619403935638
+              },
+              "coarse_iou_ge_0_5": 1045,
+              "coarse_iou_ge_0_75": 125,
+              "c_class_correct": 1583,
+              "c_class_correct_rate": 0.6166731715202332,
+              "c_gt_sigmoid_mean": 0.1649082601070404,
+              "c_max_sigmoid_mean": 0.18486763536930084,
+              "rank_gap_below_300": {
+                "mean": 150.6887417218543,
+                "median": 111.0,
+                "p90": 346.4000000000001
+              },
+              "max_logit_gap_below_cutoff": {
+                "mean": 0.436101021820532,
+                "median": 0.33020806312561035,
+                "p90": 0.9572799205780032
+              },
+              "coarse_iou_ge_0_5_and_c_class_correct": 695,
+              "good_geometry_and_class_rank_gap": {
+                "mean": 136.84028776978417,
+                "median": 100.0,
+                "p90": 320.6
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

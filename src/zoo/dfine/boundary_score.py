@@ -350,13 +350,23 @@ class BoundaryScoreFrontEnd(nn.Module):
                     feature, boxes.detach(), image_size, pool_memory=pool_memory, return_samples=True)
         if self.use_boundary_score:
             evidence = self.boundary_encoder(structured_evidence.flatten(2))
-            boundary_delta = self.delta_projection(self.fusion(evidence))
+            fused_evidence = self.fusion(evidence)
+            boundary_delta = self.delta_projection(fused_evidence)
             # Preserve the original logits exactly at zero initialization.
             pool_logits = base_logits + F.linear(boundary_delta, score_head.weight, bias=None)
         else:
             boundary_delta = torch.zeros_like(pool_memory)
             pool_logits = base_logits
         scores = pool_logits.amax(-1)
+        if getattr(self, 'rank_by_native_class', False):
+            scores = pool_logits.gather(-1, base_logits.argmax(-1, keepdim=True)).squeeze(-1)
+        quality_rank_head = getattr(self, 'quality_rank_head', None)
+        if quality_rank_head is not None and quality_rank_head.enabled:
+            rank_input = pool_logits if quality_rank_head.class_aware else scores
+            head_evidence = (structured_evidence.flatten(2)
+                             if getattr(quality_rank_head, 'raw_evidence', False) else fused_evidence)
+            ranked = quality_rank_head(rank_input, head_evidence, pool_memory)
+            scores = ranked.amax(-1) if quality_rank_head.class_aware else ranked
         selected = scores.argsort(dim=1, descending=True, stable=True)[:, :self.num_queries]
         penalty = torch.zeros_like(scores, dtype=torch.float32)
         if self.use_boundary_score and self.selection_penalty > 0:

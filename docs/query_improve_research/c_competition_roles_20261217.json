@@ -1,0 +1,113 @@
+{
+  "groups": {
+    "all": {
+      "n": 17882,
+      "matched": 763,
+      "final50": 512,
+      "small50": 241,
+      "final75": 477,
+      "small75": 205,
+      "coarse75_small": 473
+    },
+    "first": {
+      "n": 10053,
+      "matched": 630,
+      "final50": 437,
+      "small50": 192,
+      "final75": 385,
+      "small75": 145,
+      "coarse75_small": 317
+    },
+    "later": {
+      "n": 7829,
+      "matched": 133,
+      "final50": 75,
+      "small50": 49,
+      "final75": 92,
+      "small75": 60,
+      "coarse75_small": 156
+    },
+    "cross_level": {
+      "n": 6121,
+      "matched": 163,
+      "final50": 125,
+      "small50": 27,
+      "final75": 120,
+      "small75": 19,
+      "coarse75_small": 124
+    },
+    "same_level": {
+      "n": 11761,
+      "matched": 600,
+      "final50": 387,
+      "small50": 214,
+      "final75": 357,
+      "small75": 186,
+      "coarse75_small": 349
+    },
+    "no_backup": {
+      "n": 12633,
+      "matched": 704,
+      "final50": 478,
+      "small50": 221,
+      "final75": 432,
+      "small75": 178,
+      "coarse75_small": 387
+    },
+    "has_backup": {
+      "n": 5249,
+      "matched": 59,
+      "final50": 34,
+      "small50": 20,
+      "final75": 45,
+      "small75": 27,
+      "coarse75_small": 86
+    },
+    "only_backup": {
+      "n": 8035,
+      "matched": 508,
+      "final50": 359,
+      "small50": 156,
+      "final75": 316,
+      "small75": 117,
+      "coarse75_small": 249
+    },
+    "multiple": {
+      "n": 9847,
+      "matched": 255,
+      "final50": 153,
+      "small50": 85,
+      "final75": 161,
+      "small75": 88,
+      "coarse75_small": 224
+    },
+    "top100": {
+      "n": 1717,
+      "matched": 87,
+      "final50": 214,
+      "small50": 44,
+      "final75": 206,
+      "small75": 41,
+      "coarse75_small": 63
+    },
+    "middle": {
+      "n": 6713,
+      "matched": 337,
+      "final50": 172,
+      "small50": 95,
+      "final75": 167,
+      "small75": 85,
+      "coarse75_small": 232
+    },
+    "last": {
+      "n": 9452,
+      "matched": 339,
+      "final50": 126,
+      "small50": 102,
+      "final75": 104,
+      "small75": 79,
+      "coarse75_small": 178
+    }
+  },
+  "unit": "Dropped slot with an original hit not covered by any retained slot. Multiple outgoing slots can hit the same target. First backup is highest C score among dependents of same leader."
+}

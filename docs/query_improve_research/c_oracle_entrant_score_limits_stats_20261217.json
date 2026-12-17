@@ -1,0 +1,824 @@
+{
+  "images": 548,
+  "oracle_cache": "/cluster/home/zzy/D-FINE/output/c_qualified_swap_oracle_retry_20261217/results/records.pt",
+  "baseline_cache": "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+  "cache_alignment_exact": true,
+  "summary": {
+    "all": {
+      "entrants": 696,
+      "first_limit": {
+        "own_iou_below_0_5": {
+          "count": 114,
+          "own_iou": {
+            "mean": 0.39191743627769343,
+            "median": 0.4406984130427809
+          },
+          "c_original_rank": {
+            "mean": 470.94736842105266,
+            "median": 446.5
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.0714937824951975,
+              "median": 0.07094854488968849
+            },
+            "gt_argmax_correct": 100,
+            "gt_argmax_correct_fraction": 0.8771929824561403,
+            "max_probability": {
+              "mean": 0.07244731315918136,
+              "median": 0.07129742950201035
+            },
+            "class_margin": {
+              "mean": 0.3987954436687001,
+              "median": 0.31772422790527344
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.18300798316404485,
+              "median": 0.18819154053926468
+            },
+            "gt_argmax_correct": 114,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.1830079832947568,
+              "median": 0.18819154053926468
+            },
+            "class_margin": {
+              "mean": 0.6086034638839856,
+              "median": 0.5128602385520935
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.21562709530259958,
+              "median": 0.21825160831212997
+            },
+            "gt_argmax_correct": 90,
+            "gt_argmax_correct_fraction": 0.7894736842105263,
+            "gt_class_global_rank": {
+              "mean": 480.1140350877193,
+              "median": 367.5
+            },
+            "rank_gap_above_300": {
+              "mean": 180.1140350877193,
+              "median": 67.5
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.0458952749572825,
+              "median": 0.04901173710823059
+            }
+          },
+          "fraction_of_entrants": 0.16379310344827586
+        },
+        "global_top300": {
+          "count": 268,
+          "own_iou": {
+            "mean": 0.6579947960273163,
+            "median": 0.6511765632942352
+          },
+          "c_original_rank": {
+            "mean": 488.7313432835821,
+            "median": 453.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.06965649641577655,
+              "median": 0.06689203158020973
+            },
+            "gt_argmax_correct": 218,
+            "gt_argmax_correct_fraction": 0.8134328358208955,
+            "max_probability": {
+              "mean": 0.07187659590880373,
+              "median": 0.06800344586372375
+            },
+            "class_margin": {
+              "mean": 0.4232968003002565,
+              "median": 0.3564462661743164
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.17134470355335568,
+              "median": 0.16763821989297867
+            },
+            "gt_argmax_correct": 268,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.17134470369235905,
+              "median": 0.16763821989297867
+            },
+            "class_margin": {
+              "mean": 0.5918583807660572,
+              "median": 0.49029403924942017
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.2028441361165536,
+              "median": 0.2016807645559311
+            },
+            "gt_argmax_correct": 219,
+            "gt_argmax_correct_fraction": 0.8171641791044776,
+            "gt_class_global_rank": {
+              "mean": 430.7313432835821,
+              "median": 387.5
+            },
+            "rank_gap_above_300": {
+              "mean": 130.73134328358208,
+              "median": 87.5
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.05499560652828928,
+              "median": 0.04620881378650665
+            }
+          },
+          "fraction_of_entrants": 0.3850574712643678
+        },
+        "per_class100": {
+          "count": 62,
+          "own_iou": {
+            "mean": 0.6726521424171056,
+            "median": 0.6630558501486783
+          },
+          "c_original_rank": {
+            "mean": 423.2741935483871,
+            "median": 405.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.08026608301987571,
+              "median": 0.0773565024137497
+            },
+            "gt_argmax_correct": 55,
+            "gt_argmax_correct_fraction": 0.8870967741935484,
+            "max_probability": {
+              "mean": 0.08122608239852613,
+              "median": 0.07927815243601799
+            },
+            "class_margin": {
+              "mean": 0.4563315068521807,
+              "median": 0.4566307067871094
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.24821278296651378,
+              "median": 0.2501460984349251
+            },
+            "gt_argmax_correct": 62,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.24821278152446594,
+              "median": 0.2501460984349251
+            },
+            "class_margin": {
+              "mean": 0.8822547793388367,
+              "median": 0.8793013095855713
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.3240309254296364,
+              "median": 0.3298674672842026
+            },
+            "gt_argmax_correct": 61,
+            "gt_argmax_correct_fraction": 0.9838709677419355,
+            "gt_class_global_rank": {
+              "mean": 264.6774193548387,
+              "median": 271.0
+            },
+            "rank_gap_above_300": {
+              "mean": -35.32258064516129,
+              "median": -29.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": -0.0364449716383411,
+              "median": -0.028165295720100403
+            }
+          },
+          "fraction_of_entrants": 0.08908045977011494
+        },
+        "effective": {
+          "count": 252,
+          "own_iou": {
+            "mean": 0.6839916972985817,
+            "median": 0.6875797150115113
+          },
+          "c_original_rank": {
+            "mean": 397.78968253968253,
+            "median": 365.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.07442588631861977,
+              "median": 0.07375963777303696
+            },
+            "gt_argmax_correct": 195,
+            "gt_argmax_correct_fraction": 0.7738095238095238,
+            "max_probability": {
+              "mean": 0.07731041856967504,
+              "median": 0.07529636844992638
+            },
+            "class_margin": {
+              "mean": 0.37935568226708305,
+              "median": 0.333148717880249
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.22649955563247204,
+              "median": 0.2267852947115898
+            },
+            "gt_argmax_correct": 252,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.22649955510028771,
+              "median": 0.226785309612751
+            },
+            "class_margin": {
+              "mean": 0.5730406873755984,
+              "median": 0.47614598274230957
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.3432960758606593,
+              "median": 0.33369024097919464
+            },
+            "gt_argmax_correct": 242,
+            "gt_argmax_correct_fraction": 0.9603174603174603,
+            "gt_class_global_rank": {
+              "mean": 220.4126984126984,
+              "median": 230.0
+            },
+            "rank_gap_above_300": {
+              "mean": -79.58730158730158,
+              "median": -70.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": -0.07442898189442025,
+              "median": -0.06055604666471481
+            }
+          },
+          "fraction_of_entrants": 0.3620689655172414
+        }
+      },
+      "geometry_pass_global_fail_by_final_argmax": {
+        "correct": {
+          "count": 219,
+          "own_iou": {
+            "mean": 0.6591707212324087,
+            "median": 0.6529682870118306
+          },
+          "c_original_rank": {
+            "mean": 490.013698630137,
+            "median": 457.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.07099811293048673,
+              "median": 0.06782882660627365
+            },
+            "gt_argmax_correct": 180,
+            "gt_argmax_correct_fraction": 0.821917808219178,
+            "max_probability": {
+              "mean": 0.0729933683696675,
+              "median": 0.0696922019124031
+            },
+            "class_margin": {
+              "mean": 0.4562652938442143,
+              "median": 0.4163651466369629
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.169539449404772,
+              "median": 0.16984711587429047
+            },
+            "gt_argmax_correct": 219,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.16953944950683475,
+              "median": 0.16984711587429047
+            },
+            "class_margin": {
+              "mean": 0.671548601699202,
+              "median": 0.61138916015625
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.20881311027290614,
+              "median": 0.20517635345458984
+            },
+            "gt_argmax_correct": 219,
+            "gt_argmax_correct_fraction": 1.0,
+            "gt_class_global_rank": {
+              "mean": 408.0821917808219,
+              "median": 379.0
+            },
+            "rank_gap_above_300": {
+              "mean": 108.08219178082192,
+              "median": 79.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.04806685794706214,
+              "median": 0.04228786379098892
+            }
+          }
+        },
+        "wrong": {
+          "count": 49,
+          "own_iou": {
+            "mean": 0.6527391303147604,
+            "median": 0.6455847488596149
+          },
+          "c_original_rank": {
+            "mean": 483.0,
+            "median": 427.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.06366029199288815,
+              "median": 0.06243300065398216
+            },
+            "gt_argmax_correct": 38,
+            "gt_argmax_correct_fraction": 0.7755102040816326,
+            "max_probability": {
+              "mean": 0.06688530674698401,
+              "median": 0.06488120555877686
+            },
+            "class_margin": {
+              "mean": 0.27594781895073095,
+              "median": 0.24930286407470703
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.17941308433988265,
+              "median": 0.16325439512729645
+            },
+            "gt_argmax_correct": 49,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.17941308464398797,
+              "median": 0.16325439512729645
+            },
+            "class_margin": {
+              "mean": 0.2356918831260837,
+              "median": 0.203896164894104
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.176166476111631,
+              "median": 0.1650172621011734
+            },
+            "gt_argmax_correct": 0,
+            "gt_argmax_correct_fraction": 0.0,
+            "gt_class_global_rank": {
+              "mean": 531.9591836734694,
+              "median": 489.0
+            },
+            "rank_gap_above_300": {
+              "mean": 231.9591836734694,
+              "median": 189.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.08596287059540651,
+              "median": 0.08921274542808533
+            }
+          }
+        }
+      },
+      "per_class_cap_gt_label_counts": {
+        "0": 47,
+        "3": 15
+      },
+      "per_image_highest_original_c_score": {
+        "count": 190,
+        "effective": 74,
+        "effective_fraction": 0.3894736842105263,
+        "first_limit_counts": {
+          "own_iou_below_0_5": 29,
+          "global_top300": 75,
+          "per_class100": 12,
+          "effective": 74
+        }
+      }
+    },
+    "small": {
+      "entrants": 587,
+      "first_limit": {
+        "own_iou_below_0_5": {
+          "count": 105,
+          "own_iou": {
+            "mean": 0.3880437568631223,
+            "median": 0.44002078641424364
+          },
+          "c_original_rank": {
+            "mean": 467.48571428571427,
+            "median": 446.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.07217393609739485,
+              "median": 0.07170939445495605
+            },
+            "gt_argmax_correct": 92,
+            "gt_argmax_correct_fraction": 0.8761904761904762,
+            "max_probability": {
+              "mean": 0.07311481673802649,
+              "median": 0.0725170373916626
+            },
+            "class_margin": {
+              "mean": 0.3900840600331624,
+              "median": 0.3113424777984619
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.18541683609641735,
+              "median": 0.19037172198295593
+            },
+            "gt_argmax_correct": 105,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.18541683638024897,
+              "median": 0.19037172198295593
+            },
+            "class_margin": {
+              "mean": 0.5876276436306181,
+              "median": 0.4945101737976074
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.21608849559866247,
+              "median": 0.218842551112175
+            },
+            "gt_argmax_correct": 83,
+            "gt_argmax_correct_fraction": 0.7904761904761904,
+            "gt_class_global_rank": {
+              "mean": 490.54285714285714,
+              "median": 369.0
+            },
+            "rank_gap_above_300": {
+              "mean": 190.54285714285714,
+              "median": 69.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.04834324266938936,
+              "median": 0.05208094045519829
+            }
+          },
+          "fraction_of_entrants": 0.1788756388415673
+        },
+        "global_top300": {
+          "count": 218,
+          "own_iou": {
+            "mean": 0.6513724329147084,
+            "median": 0.6458055816950611
+          },
+          "c_original_rank": {
+            "mean": 482.88990825688074,
+            "median": 449.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.06834456610809499,
+              "median": 0.06597143039107323
+            },
+            "gt_argmax_correct": 174,
+            "gt_argmax_correct_fraction": 0.7981651376146789,
+            "max_probability": {
+              "mean": 0.07045870088040829,
+              "median": 0.06786694005131721
+            },
+            "class_margin": {
+              "mean": 0.3843006048727473,
+              "median": 0.32266509532928467
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.17415399538831564,
+              "median": 0.1751851812005043
+            },
+            "gt_argmax_correct": 218,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.1741539955592005,
+              "median": 0.1751851812005043
+            },
+            "class_margin": {
+              "mean": 0.5677403501414378,
+              "median": 0.46494829654693604
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.2057778551115082,
+              "median": 0.20332352817058563
+            },
+            "gt_argmax_correct": 178,
+            "gt_argmax_correct_fraction": 0.8165137614678899,
+            "gt_class_global_rank": {
+              "mean": 424.9816513761468,
+              "median": 384.5
+            },
+            "rank_gap_above_300": {
+              "mean": 124.98165137614679,
+              "median": 84.5
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.05391504366053354,
+              "median": 0.045953378081321716
+            }
+          },
+          "fraction_of_entrants": 0.37137989778534924
+        },
+        "per_class100": {
+          "count": 57,
+          "own_iou": {
+            "mean": 0.6700224068926215,
+            "median": 0.6589187880698293
+          },
+          "c_original_rank": {
+            "mean": 426.6842105263158,
+            "median": 408.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.08052107351913787,
+              "median": 0.07828554511070251
+            },
+            "gt_argmax_correct": 51,
+            "gt_argmax_correct_fraction": 0.8947368421052632,
+            "max_probability": {
+              "mean": 0.08134390256906811,
+              "median": 0.07865029573440552
+            },
+            "class_margin": {
+              "mean": 0.4626716647231788,
+              "median": 0.46149754524230957
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.25490128614923413,
+              "median": 0.25437724590301514
+            },
+            "gt_argmax_correct": 57,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.25490128458069083,
+              "median": 0.25437724590301514
+            },
+            "class_margin": {
+              "mean": 0.8981025574500101,
+              "median": 0.8819119930267334
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.33035248805556383,
+              "median": 0.3310609757900238
+            },
+            "gt_argmax_correct": 56,
+            "gt_argmax_correct_fraction": 0.9824561403508771,
+            "gt_class_global_rank": {
+              "mean": 263.9298245614035,
+              "median": 271.0
+            },
+            "rank_gap_above_300": {
+              "mean": -36.07017543859649,
+              "median": -29.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": -0.03805807415853467,
+              "median": -0.028498947620391846
+            }
+          },
+          "fraction_of_entrants": 0.09710391822827939
+        },
+        "effective": {
+          "count": 207,
+          "own_iou": {
+            "mean": 0.677571144806814,
+            "median": 0.683850570807613
+          },
+          "c_original_rank": {
+            "mean": 392.77294685990336,
+            "median": 364.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.07410805676006464,
+              "median": 0.07466086745262146
+            },
+            "gt_argmax_correct": 159,
+            "gt_argmax_correct_fraction": 0.7681159420289855,
+            "max_probability": {
+              "mean": 0.07727282493406736,
+              "median": 0.07606735080480576
+            },
+            "class_margin": {
+              "mean": 0.3725747877848897,
+              "median": 0.3277583122253418
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.23282116939480177,
+              "median": 0.22908130288124084
+            },
+            "gt_argmax_correct": 207,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.2328211687469252,
+              "median": 0.22908130288124084
+            },
+            "class_margin": {
+              "mean": 0.5628546263284729,
+              "median": 0.47357845306396484
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.34734299311027433,
+              "median": 0.33794835209846497
+            },
+            "gt_argmax_correct": 199,
+            "gt_argmax_correct_fraction": 0.961352657004831,
+            "gt_class_global_rank": {
+              "mean": 221.7342995169082,
+              "median": 229.0
+            },
+            "rank_gap_above_300": {
+              "mean": -78.26570048309179,
+              "median": -71.0
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": -0.07371926854773996,
+              "median": -0.06072932481765747
+            }
+          },
+          "fraction_of_entrants": 0.3526405451448041
+        }
+      },
+      "geometry_pass_global_fail_by_final_argmax": {
+        "correct": {
+          "count": 178,
+          "own_iou": {
+            "mean": 0.6526310808931839,
+            "median": 0.6478356946064574
+          },
+          "c_original_rank": {
+            "mean": 486.8988764044944,
+            "median": 455.0
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.06930744316261471,
+              "median": 0.06717479228973389
+            },
+            "gt_argmax_correct": 144,
+            "gt_argmax_correct_fraction": 0.8089887640449438,
+            "max_probability": {
+              "mean": 0.07106985553596797,
+              "median": 0.06829680874943733
+            },
+            "class_margin": {
+              "mean": 0.4135593403591199,
+              "median": 0.37711644172668457
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.17138480269507075,
+              "median": 0.17441050708293915
+            },
+            "gt_argmax_correct": 178,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.17138480282064233,
+              "median": 0.17441050708293915
+            },
+            "class_margin": {
+              "mean": 0.6441393353965845,
+              "median": 0.5922823548316956
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.2104696441818489,
+              "median": 0.20751513540744781
+            },
+            "gt_argmax_correct": 178,
+            "gt_argmax_correct_fraction": 1.0,
+            "gt_class_global_rank": {
+              "mean": 405.4325842696629,
+              "median": 378.5
+            },
+            "rank_gap_above_300": {
+              "mean": 105.43258426966293,
+              "median": 78.5
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.04851999154753899,
+              "median": 0.04270888864994049
+            }
+          }
+        },
+        "wrong": {
+          "count": 40,
+          "own_iou": {
+            "mean": 0.645771449410491,
+            "median": 0.6343151401468399
+          },
+          "c_original_rank": {
+            "mean": 465.05,
+            "median": 424.5
+          },
+          "base": {
+            "gt_probability": {
+              "mean": 0.06405976321548223,
+              "median": 0.05970829352736473
+            },
+            "gt_argmax_correct": 30,
+            "gt_argmax_correct_fraction": 0.75,
+            "max_probability": {
+              "mean": 0.06773906266316772,
+              "median": 0.06394610181450844
+            },
+            "class_margin": {
+              "mean": 0.2540992319583893,
+              "median": 0.2091219425201416
+            }
+          },
+          "corrected": {
+            "gt_probability": {
+              "mean": 0.1864769028732553,
+              "median": 0.17996183037757874
+            },
+            "gt_argmax_correct": 40,
+            "gt_argmax_correct_fraction": 1.0,
+            "max_probability": {
+              "mean": 0.18647690324578434,
+              "median": 0.17996183037757874
+            },
+            "class_margin": {
+              "mean": 0.22776486575603486,
+              "median": 0.2109677791595459
+            }
+          },
+          "final": {
+            "gt_probability": {
+              "mean": 0.184899393748492,
+              "median": 0.1713501363992691
+            },
+            "gt_argmax_correct": 0,
+            "gt_argmax_correct_fraction": 0.0,
+            "gt_class_global_rank": {
+              "mean": 511.975,
+              "median": 465.5
+            },
+            "rank_gap_above_300": {
+              "mean": 211.975,
+              "median": 165.5
+            },
+            "cutoff_probability_minus_gt_probability": {
+              "mean": 0.07792302556335926,
+              "median": 0.07337982952594757
+            }
+          }
+        }
+      },
+      "per_class_cap_gt_label_counts": {
+        "0": 46,
+        "3": 11
+      },
+      "per_image_highest_original_c_score": {
+        "count": 163,
+        "effective": 63,
+        "effective_fraction": 0.38650306748466257,
+        "first_limit_counts": {
+          "own_iou_below_0_5": 27,
+          "global_top300": 64,
+          "per_class100": 9,
+          "effective": 63
+        }
+      }
+    }
+  },
+  "definitions": {
+    "first_limit": "Mutually exclusive in order: IoU<.5, globalTop300 rejection, perclass100 rejection, effective.",
+    "c_margin": "Largest minus second-largest original logit within that candidate; no score calibration fitted.",
+    "membership": "Saved native GPU class-query Top300, followed by first100 entries per class.",
+    "rank": "Stable descending sigmoid-score order on cached tensors; not used instead of saved GPU membership.",
+    "per_image_subset": "Highest original corrected-C max logit among oracle entrants, chosen before size filtering; observed under multi-swap forward, not a single-probe causal result."
+  },
+  "limitations": "Descriptive correlations only. No selector fitted from validation outcomes; no attribution to LQE or the classification head. Per-class cap counts identify the applied limit, not frequency bias. The five failed confirmations in64 training images do not establish full-data failure."
+}

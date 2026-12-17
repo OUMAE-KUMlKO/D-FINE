@@ -1,0 +1,64 @@
+{
+  "records": [
+    "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+    "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt"
+  ],
+  "images": 548,
+  "cases": {
+    "coarse": {
+      "changes": 17882,
+      "images": 540,
+      "displaced_matched_small": 651,
+      "added_matched_small": 818,
+      "final_alone_0.5": 501,
+      "final_alone_small_0.5": 232,
+      "box_small_gained_0.5": 370,
+      "box_small_lost_0.5": 241,
+      "class_small_gained_0.5": 324,
+      "class_small_lost_0.5": 199,
+      "final_alone_0.75": 469,
+      "final_alone_small_0.75": 199,
+      "box_small_gained_0.75": 59,
+      "box_small_lost_0.75": 456,
+      "class_small_gained_0.75": 40,
+      "class_small_lost_0.75": 397
+    },
+    "dual": {
+      "changes": 17796,
+      "images": 540,
+      "displaced_matched_small": 639,
+      "added_matched_small": 813,
+      "final_alone_0.5": 498,
+      "final_alone_small_0.5": 228,
+      "box_small_gained_0.5": 370,
+      "box_small_lost_0.5": 236,
+      "class_small_gained_0.5": 324,
+      "class_small_lost_0.5": 195,
+      "final_alone_0.75": 469,
+      "final_alone_small_0.75": 198,
+      "box_small_gained_0.75": 58,
+      "box_small_lost_0.75": 454,
+      "class_small_gained_0.75": 39,
+      "class_small_lost_0.75": 396
+    },
+    "tail": {
+      "changes": 17796,
+      "images": 540,
+      "displaced_matched_small": 911,
+      "added_matched_small": 813,
+      "final_alone_0.5": 381,
+      "final_alone_small_0.5": 329,
+      "box_small_gained_0.5": 370,
+      "box_small_lost_0.5": 418,
+      "class_small_gained_0.5": 324,
+      "class_small_lost_0.5": 386,
+      "final_alone_0.75": 143,
+      "final_alone_small_0.75": 107,
+      "box_small_gained_0.75": 58,
+      "box_small_lost_0.75": 145,
+      "class_small_gained_0.75": 39,
+      "class_small_lost_0.75": 112
+    }
+  },
+  "definition": "Final alone removes the old slots at fixed native budgets. Newly selected slots have not run through the decoder. Not AP."
+}

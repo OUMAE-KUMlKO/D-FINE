@@ -1,0 +1,85 @@
+{
+  "sources": [
+    "/cluster/home/zzy/D-FINE/output/c_native_class_ranking_20261217/results/records.pt",
+    "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt"
+  ],
+  "images": 548,
+  "group": "pool Hungarian matches to small GT",
+  "order": [
+    "original",
+    "aligned",
+    "adjacent_area_swapped"
+  ],
+  "results": {
+    "selected": {
+      "n": 23985,
+      "edge_mae_px": [
+        1.6441787463924848,
+        1.5444152100982829,
+        1.611067019080231
+      ],
+      "mean_iou": [
+        0.6172159564573187,
+        0.6341115876161507,
+        0.6219948786901883
+      ],
+      "iou50": [
+        18228,
+        18839,
+        18498
+      ],
+      "iou75": [
+        6243,
+        7314,
+        6520
+      ]
+    },
+    "unselected": {
+      "n": 2590,
+      "edge_mae_px": [
+        2.6342705799345802,
+        2.535549910901596,
+        2.579281460134219
+      ],
+      "mean_iou": [
+        0.4347212033453721,
+        0.44353579171073826,
+        0.438849692044732
+      ],
+      "iou50": [
+        1066,
+        1122,
+        1113
+      ],
+      "iou75": [
+        135,
+        151,
+        147
+      ]
+    },
+    "rank301_400": {
+      "n": 1212,
+      "edge_mae_px": [
+        2.405248408073639,
+        2.3109763111710153,
+        2.3566805551154384
+      ],
+      "mean_iou": [
+        0.45351143574072034,
+        0.46255774820291073,
+        0.45749517699120346
+      ],
+      "iou50": [
+        524,
+        556,
+        545
+      ],
+      "iou75": [
+        72,
+        73,
+        78
+      ]
+    }
+  },
+  "interpretation": "Teacher geometry and boundary position only. No prediction change or AP inference."
+}

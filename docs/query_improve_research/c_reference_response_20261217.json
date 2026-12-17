@@ -1,0 +1,67 @@
+{
+  "source": "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt",
+  "images": 548,
+  "protocol": "Fixed original highest-IoU class-budgeted slot per covered GT; slots can repeat. Normalized boxes expressed as 640-pixel edges. Cosines pool all edge components. Joint reference intervention, descriptive only.",
+  "groups": {
+    "detected_small": {
+      "n": 19241,
+      "initial_rms_px": 0.4607126778230342,
+      "final_rms_px": 0.12227613182088427,
+      "movement_cos": 0.5144483769302808,
+      "projected_response": 0.13653793477055023,
+      "start_end_error_cos": 0.7603838678519008,
+      "correction_coarse_error_cos": 0.37285099153006573,
+      "correction_terminal_error_cos": 0.06732846350089101,
+      "actual_terminal_motion_error_cos": 0.052456445186099765,
+      "initial_mae_before": 1.436744176585135,
+      "initial_mae_after": 1.3141306730838285,
+      "terminal_mae_before": 1.0297259716544067,
+      "terminal_mae_after": 1.026921889020251
+    },
+    "imprecise_small": {
+      "n": 9612,
+      "initial_rms_px": 0.4704385775578265,
+      "final_rms_px": 0.143327566431134,
+      "movement_cos": 0.5262276326631464,
+      "projected_response": 0.16032470459792275,
+      "start_end_error_cos": 0.8197927415395145,
+      "correction_coarse_error_cos": 0.34056407991187637,
+      "correction_terminal_error_cos": 0.07834693225218653,
+      "actual_terminal_motion_error_cos": 0.05454729965471963,
+      "initial_mae_before": 1.729101923347462,
+      "initial_mae_after": 1.608131424893241,
+      "terminal_mae_before": 1.3724054066333307,
+      "terminal_mae_after": 1.3673939682028589
+    },
+    "precise_small": {
+      "n": 9629,
+      "initial_rms_px": 0.4507947167265135,
+      "final_rms_px": 0.09679868302915572,
+      "movement_cos": 0.5154342559929427,
+      "projected_response": 0.11067866440524121,
+      "start_end_error_cos": 0.6087321420519006,
+      "correction_coarse_error_cos": 0.4372515513377725,
+      "correction_terminal_error_cos": 0.054163383335523424,
+      "actual_terminal_motion_error_cos": 0.04808247093842108,
+      "initial_mae_before": 1.1449025874398977,
+      "initial_mae_after": 1.020648979617002,
+      "terminal_mae_before": 0.6876515372357322,
+      "terminal_mae_after": 0.6870509133111193
+    },
+    "detected_other": {
+      "n": 11350,
+      "initial_rms_px": 0.32118767354718536,
+      "final_rms_px": 0.1179887339885151,
+      "movement_cos": 0.265408698442877,
+      "projected_response": 0.09749825070486133,
+      "start_end_error_cos": 0.6877710079683397,
+      "correction_coarse_error_cos": 0.2705061690998406,
+      "correction_terminal_error_cos": -0.017147518620264493,
+      "actual_terminal_motion_error_cos": 0.038825622457794626,
+      "initial_mae_before": 1.8786634117338625,
+      "initial_mae_after": 1.8022683210099846,
+      "terminal_mae_before": 1.293738090069021,
+      "terminal_mae_after": 1.2947813495008955
+    }
+  }
+}

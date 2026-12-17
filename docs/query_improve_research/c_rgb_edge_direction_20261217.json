@@ -1,0 +1,109 @@
+{
+  "source": "/cluster/home/zzy/D-FINE/output/c_coarse_geometry_transfer_retry_20261217/results/records.pt",
+  "n": 548,
+  "counts": {
+    "normal": 103669,
+    "tangent": 97711
+  },
+  "stats": {
+    "query_all": {
+      "n": 68395,
+      "positive": 38582,
+      "mean_change": 0.002205940301293335,
+      "normal": {
+        "enabled": 45472,
+        "correct_fraction": 0.5232400029241904,
+        "balanced_accuracy": 0.502140361527066,
+        "contribution_per_item": 0.0014510637622399327
+      },
+      "tangent": {
+        "enabled": 41566,
+        "correct_fraction": 0.5062212150010966,
+        "balanced_accuracy": 0.492281579386355,
+        "contribution_per_item": 0.0011186913955419922
+      }
+    },
+    "query_small": {
+      "n": 41791,
+      "positive": 23809,
+      "mean_change": 0.0024043910881231065,
+      "normal": {
+        "enabled": 30307,
+        "correct_fraction": 0.5309516403053289,
+        "balanced_accuracy": 0.49954211004654114,
+        "contribution_per_item": 0.0016634449281101693
+      },
+      "tangent": {
+        "enabled": 27836,
+        "correct_fraction": 0.5072384006125721,
+        "balanced_accuracy": 0.4837664419941897,
+        "contribution_per_item": 0.0012282142415865592
+      }
+    },
+    "side_small_initial": {
+      "n": 167164,
+      "positive": 105294,
+      "mean_change": 0.1443394770170216,
+      "normal": {
+        "enabled": 105636,
+        "correct_fraction": 0.5523677346797158,
+        "balanced_accuracy": 0.5194058512603019,
+        "contribution_per_item": 0.09899599238920302
+      },
+      "tangent": {
+        "enabled": 99714,
+        "correct_fraction": 0.5075255437773684,
+        "balanced_accuracy": 0.4811873258681675,
+        "contribution_per_item": 0.07910499462704029
+      }
+    },
+    "side_small_terminal": {
+      "n": 167164,
+      "positive": 92138,
+      "mean_change": 0.019202882564171103,
+      "normal": {
+        "enabled": 105636,
+        "correct_fraction": 0.5136991218204877,
+        "balanced_accuracy": 0.5001959247570678,
+        "contribution_per_item": 0.010847598488288453
+      },
+      "tangent": {
+        "enabled": 99714,
+        "correct_fraction": 0.49540570936326,
+        "balanced_accuracy": 0.48537365758469164,
+        "contribution_per_item": 0.00831648063292835
+      }
+    }
+  },
+  "delta_points": {
+    "normal": [
+      -0.06287501289242714,
+      -0.12382769284088324,
+      -0.13617579886618936,
+      -0.03659617445674057,
+      -0.01483718433587522,
+      -0.11701876125932431,
+      -0.0003082591187433814,
+      -0.05591265911355503,
+      0.025729586658368442,
+      0.023056436151475124,
+      0.008569948522352266,
+      0.08878990783811602
+    ],
+    "tangent": [
+      -0.01179164466661442,
+      -0.12826138703279089,
+      0.07904609280950381,
+      -0.03246353995076112,
+      -0.01794584337063143,
+      -0.002709449659421548,
+      -0.02129513965444807,
+      -0.06235725682045001,
+      -0.01891534462546418,
+      -0.02962038873073336,
+      -0.025869268845113425,
+      0.05625621079061727
+    ]
+  },
+  "method": "Five side points per edge, RGB absolute differences at +/-1 input pixel; mean gain above 1e-6 (FP32 floor). Identical valid points for both positions and directions. Original GT overlap>=.5 for sign analysis only. Mixed cached outputs, not a real gated forward."
+}

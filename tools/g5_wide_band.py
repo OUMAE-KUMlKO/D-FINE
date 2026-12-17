@@ -46,6 +46,21 @@ def _band_geometry(grid, point_valid, image_size, step_px, vertical, outward):
     return (band_start, span, lengths, tangent, tangent_valid, target_fraction, target_valid)
 
 
+def _readout_features(pooled, target_fraction, target_valid, interval_count):
+    """Gather the unchanged seven normal samples for the candidate GEMM."""
+    patch_count = pooled.shape[0]
+    normal_points = target_fraction.shape[-1]
+    last_column = interval_count.reshape(patch_count, 1)
+    readout = target_fraction.reshape(patch_count, -1).clamp(0, 1) * last_column
+    left = readout.long()
+    right = (left + 1).minimum(last_column)
+    left_features = pooled.gather(2, left[:, None, :].expand(-1, pooled.shape[1], -1))
+    right_features = pooled.gather(2, right[:, None, :].expand(-1, pooled.shape[1], -1))
+    features = torch.lerp(left_features, right_features, (readout - left)[:, None, :])
+    features = features.masked_fill(~target_valid.reshape(patch_count, 1, -1), 0)
+    return features.transpose(1, 2).reshape(-1, normal_points * pooled.shape[1])
+
+
 def _encode_chunk(image, geometry, width, strip_encoder, edge_fusion, hidden_dim,
                   vertical, outward):
     band_start, span, lengths, tangent, tangent_valid, target_fraction, target_valid = geometry
@@ -68,24 +83,23 @@ def _encode_chunk(image, geometry, width, strip_encoder, edge_fusion, hidden_dim
     sampled = F.grid_sample(
         image, grid.reshape(1, -1, width, 2), mode="bilinear",
         padding_mode="border", align_corners=False,
-    ).reshape(hidden_dim, patch_count, tangent_points, width).permute(1, 0, 2, 3)
+    ).reshape(image.shape[1], patch_count, tangent_points, width).permute(1, 0, 2, 3)
     sampled = sampled.masked_fill(~valid.reshape(patch_count, 1, tangent_points, width), 0)
     encoded = strip_encoder(sampled)
 
     # The valid tangent rows of these axis-aligned strips are shared by
     # every valid normal column, so pool before linear readout.
-    tangent_mask = tangent_valid.reshape(patch_count, 1, tangent_points, 1)
-    pooled = encoded.masked_fill(~tangent_mask, 0).sum(dim=2)
-    pooled = pooled / tangent_mask.sum(dim=2).clamp_min(1)
-    last_column = interval_count.reshape(patch_count, 1)
-    readout = target_fraction.reshape(patch_count, -1).clamp(0, 1) * last_column
-    left = readout.long()
-    right = (left + 1).minimum(last_column)
-    left_features = pooled.gather(2, left[:, None, :].expand(-1, hidden_dim, -1))
-    right_features = pooled.gather(2, right[:, None, :].expand(-1, hidden_dim, -1))
-    features = torch.lerp(left_features, right_features, (readout - left)[:, None, :])
-    features = features.masked_fill(~target_valid.reshape(patch_count, 1, -1), 0)
-    features = features.transpose(1, 2).reshape(-1, normal_points * hidden_dim)
+    if encoded.shape[2] == tangent_points:
+        tangent_mask = tangent_valid.reshape(patch_count, 1, tangent_points, 1)
+        pooled = encoded.masked_fill(~tangent_mask, 0).sum(dim=2)
+        pooled = pooled / tangent_mask.sum(dim=2).clamp_min(1)
+    elif encoded.shape[2] == 1:
+        # The experimental early-pooling encoder already applies the valid
+        # tangent mask, including zeroing edges with no valid tangent rows.
+        pooled = encoded.squeeze(2)
+    else:
+        raise ValueError("Expected original tangent rows or one pre-pooled row")
+    features = _readout_features(pooled, target_fraction, target_valid, interval_count)
     return edge_fusion(features).reshape(row_count, edge_count, candidate_count, hidden_dim)
 
 

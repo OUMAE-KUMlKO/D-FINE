@@ -1,0 +1,129 @@
+{
+  "method": "[duplicate, other] one-to-one within same image, C class, rank decile of ten slots and floor(log2(sqrt area in input pixels)). Unique by slot in native final top300 and per-class top100, one count at most per candidate.",
+  "groups": {
+    "all": {
+      "pairs": 18547,
+      "mean_rank": [
+        158.6370849609375,
+        158.4596405029297
+      ],
+      "mean_logit": [
+        -1.2394896745681763,
+        -1.2318191528320312
+      ],
+      "matched": [
+        1466,
+        3430
+      ],
+      "unique50": [
+        710,
+        1636
+      ],
+      "small50": [
+        432,
+        1202
+      ],
+      "unique75": [
+        624,
+        1022
+      ],
+      "small75": [
+        351,
+        650
+      ]
+    },
+    "1to100": {
+      "pairs": 5212,
+      "mean_rank": [
+        61.530696868896484,
+        61.011512756347656
+      ],
+      "mean_logit": [
+        -0.5380105376243591,
+        -0.51144939661026
+      ],
+      "matched": [
+        751,
+        2042
+      ],
+      "unique50": [
+        463,
+        1007
+      ],
+      "small50": [
+        224,
+        658
+      ],
+      "unique75": [
+        451,
+        750
+      ],
+      "small75": [
+        211,
+        428
+      ]
+    },
+    "101to200": {
+      "pairs": 7069,
+      "mean_rank": [
+        149.84410095214844,
+        149.7694091796875
+      ],
+      "mean_logit": [
+        -1.2863729000091553,
+        -1.2858437299728394
+      ],
+      "matched": [
+        498,
+        973
+      ],
+      "unique50": [
+        174,
+        471
+      ],
+      "small50": [
+        142,
+        408
+      ],
+      "unique75": [
+        129,
+        206
+      ],
+      "small75": [
+        100,
+        168
+      ]
+    },
+    "201to300": {
+      "pairs": 6266,
+      "mean_rank": [
+        249.32907104492188,
+        249.31997680664062
+      ],
+      "mean_logit": [
+        -1.7700815200805664,
+        -1.7700676918029785
+      ],
+      "matched": [
+        217,
+        415
+      ],
+      "unique50": [
+        73,
+        158
+      ],
+      "small50": [
+        66,
+        136
+      ],
+      "unique75": [
+        44,
+        66
+      ],
+      "small75": [
+        40,
+        54
+      ]
+    }
+  }
+}
