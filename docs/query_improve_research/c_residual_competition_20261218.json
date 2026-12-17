@@ -1,0 +1,38 @@
+{
+  "all": {
+    "n": 5305,
+    "images": 524,
+    "lost_0.5": 164,
+    "lost_small_0.5": 49,
+    "coarse_gain_small_0.5": 33,
+    "coarse_loss_small_0.5": 30,
+    "lost_0.75": 166,
+    "lost_small_0.75": 52,
+    "coarse_gain_small_0.75": 7,
+    "coarse_loss_small_0.75": 116
+  },
+  "cross": {
+    "n": 483,
+    "images": 238,
+    "lost_0.5": 11,
+    "lost_small_0.5": 0,
+    "coarse_gain_small_0.5": 1,
+    "coarse_loss_small_0.5": 0,
+    "lost_0.75": 11,
+    "lost_small_0.75": 0,
+    "coarse_gain_small_0.75": 0,
+    "coarse_loss_small_0.75": 4
+  },
+  "same": {
+    "n": 4822,
+    "images": 521,
+    "lost_0.5": 153,
+    "lost_small_0.5": 49,
+    "coarse_gain_small_0.5": 31,
+    "coarse_loss_small_0.5": 30,
+    "lost_0.75": 155,
+    "lost_small_0.75": 52,
+    "coarse_gain_small_0.75": 6,
+    "coarse_loss_small_0.75": 112
+  }
+}

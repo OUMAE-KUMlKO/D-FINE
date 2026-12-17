@@ -1,5 +1,7 @@
 # Query 优化研究导航
 
+当前保留[分层 C 竞争选择](c_level_selection_20261218.md#25055-结果与入口)。[批量入口](../../tools/c_level_selection.py)读取[静态风险系数](../../configs/query_research/c_level_static_risk_25047.json)，只在显式启用时改变选集。
+
 [迭代索引](c_optimization_iteration_log_20261215.md)按作业汇总实验设置、负面结果和后续判断。先查这里，再按问题打开相应记录。各实验保留原有脚本路径，便于按冻结源码复现。
 
 ## 模型与评估口径

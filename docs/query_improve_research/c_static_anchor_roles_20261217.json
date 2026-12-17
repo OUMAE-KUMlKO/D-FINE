@@ -1,0 +1,77 @@
+{
+  "groups": {
+    "all": {
+      "n": 17882,
+      "old_unique75": 261,
+      "lost75": 176,
+      "lost75small": 146,
+      "lost50": 182,
+      "mean_rank": 223.98065185546875
+    },
+    "same_level": {
+      "n": 12092,
+      "old_unique75": 220,
+      "lost75": 151,
+      "lost75small": 125,
+      "lost50": 152,
+      "mean_rank": 222.26141357421875
+    },
+    "cross_level": {
+      "n": 5790,
+      "old_unique75": 41,
+      "lost75": 25,
+      "lost75small": 21,
+      "lost50": 30,
+      "mean_rank": 227.57115173339844
+    },
+    "closer": {
+      "n": 4698,
+      "old_unique75": 79,
+      "lost75": 40,
+      "lost75small": 26,
+      "lost50": 47,
+      "mean_rank": 222.12940979003906
+    },
+    "farther": {
+      "n": 13184,
+      "old_unique75": 182,
+      "lost75": 136,
+      "lost75small": 120,
+      "lost50": 135,
+      "mean_rank": 224.64031982421875
+    },
+    "norm_closer": {
+      "n": 5109,
+      "old_unique75": 76,
+      "lost75": 39,
+      "lost75small": 27,
+      "lost50": 46,
+      "mean_rank": 222.84263610839844
+    },
+    "norm_farther": {
+      "n": 12773,
+      "old_unique75": 185,
+      "lost75": 137,
+      "lost75small": 119,
+      "lost50": 136,
+      "mean_rank": 224.4358367919922
+    },
+    "less_motion": {
+      "n": 7553,
+      "old_unique75": 113,
+      "lost75": 77,
+      "lost75small": 64,
+      "lost50": 71,
+      "mean_rank": 220.22242736816406
+    },
+    "more_motion": {
+      "n": 10329,
+      "old_unique75": 148,
+      "lost75": 99,
+      "lost75small": 82,
+      "lost50": 111,
+      "mean_rank": 226.72882080078125
+    }
+  },
+  "unit": "25047 dropped slot with hit that no retained query had before removal, lost after real pass. Several slots can hit one GT. Closer means less own anchor to own coarse-center distance."
+}
