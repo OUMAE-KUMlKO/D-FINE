@@ -24,4 +24,4 @@ cd "$EXPERIMENT_ROOT/source"
   --config configs/query_research/g5_c_wide_evidence_full120.yml \
   --checkpoint /cluster/home/zzy/D-FINE/output/g5_wide_evidence_full120_20261209/results/epoch_072.pth \
   --initialization /cluster/home/zzy/D-FINE/output/g5_wide_evidence_full120_20261209/initialization.pth \
-  --output "$EXPERIMENT_ROOT/results"
+  --output "$EXPERIMENT_ROOT/results" "$@"

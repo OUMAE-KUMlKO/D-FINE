@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import train_g5_wide_evidence_full120 as wide
 from tools.c_level_selection import LevelSelection, _take
-from tools.c_level_query_prior import load_query_prior, query_prior
+from tools.c_level_query_prior import admission_pool, load_query_prior, query_prior
 from src.misc import dist_utils
 
 
@@ -35,9 +35,10 @@ def regather(out, raw, selected):
 class LevelContext:
     """Discrete FP32 choice, then separately gather the live Q evidence."""
 
-    def __init__(self, model, selector):
+    def __init__(self, model, selector, admission_weight=None):
         self.front = model.frontend
         self.selector = selector
+        self.admission_weight = admission_weight
         self.raw = None
         self.count = 0
         self.calls = 0
@@ -55,6 +56,8 @@ class LevelContext:
                 for k in ('boxes', 'base_logits', 'logits', 'selected_boundary_evidence')
             }
             p.update(ids=pool['ids'], selected_local=pool['selected_local'])
+            if self.admission_weight is not None:
+                p = admission_pool(p, self.raw.detach().float(), self.admission_weight)
             selected = self.selector(p)
         updated = regather(out, self.raw, selected)
         self.raw = None
@@ -137,11 +140,11 @@ def restore(args, output, rank):
     return solver, state['rank_rng'][rank], state['skipped_updates'], state['metrics']['coco_eval_bbox']
 
 
-def measure(solver, selector, level):
+def measure(solver, selector, level, admission_weight=None):
     with ExitStack() as stack:
         if level:
             for model in [dist_utils.de_parallel(solver.model), solver.ema.module]:
-                stack.enter_context(LevelContext(model, selector))
+                stack.enter_context(LevelContext(model, selector, admission_weight))
         values = solver.evaluate_components(solver.last_epoch)
     return {k: v['coco_eval_bbox'] for k, v in values.items()}
 
@@ -166,10 +169,10 @@ def checkpoint_stats(solver, completed, skips):
         raise ValueError('Missing first-layer final-localization gradient')
 
 
-def with_prior(solver, selector, weight):
+def with_prior(solver, selector, weight, admission_weight=None):
     with ExitStack() as stack:
         for model in (dist_utils.de_parallel(solver.model), solver.ema.module):
-            stack.enter_context(LevelContext(model, selector))
+            stack.enter_context(LevelContext(model, selector, admission_weight))
             stack.enter_context(query_prior(model, weight))
         return solver.evaluate_components(solver.last_epoch)
 
@@ -183,7 +186,8 @@ def run(args):
     if rank == 0:
         output.mkdir(exist_ok=False)
     torch.distributed.barrier()
-    weight = load_query_prior('cuda')
+    weight = load_query_prior('cuda', source='W1' if args.w1_admission else 'E86')
+    admission_weight = weight if args.w1_admission else None
     policy = dict(
         wide.POLICY,
         method='level_c_stage2_with_query_prior',
@@ -199,6 +203,11 @@ def run(args):
         checkpoint_selection='full validation AP with level and query prior',
         control='level without query prior on the same weights',
     )
+    if args.w1_admission:
+        args.arm = 'W1'
+        policy.update(method='w1_admission_stage2', selection='w1_25122_then_level_25052',
+                      training_prior='admission_only_25122', evaluation_prior='shared_w1_25122',
+                      control='W1 admission without final query prior on the same weights')
     wide.POLICY = policy
     solver, rng, skips, reference = restore(args, output, rank)
     solver.provenance.update(
@@ -252,7 +261,7 @@ def run(args):
         loader.sampler.set_epoch(epoch)
         before = solver.successful_updates
         lrs = [g['lr'] for g in solver.optimizer.param_groups]
-        with wide.wide_training_context(raw) as diagnostic, LevelContext(raw, selector) as selection:
+        with wide.wide_training_context(raw) as diagnostic, LevelContext(raw, selector, admission_weight) as selection:
             solver.active_diagnostic = diagnostic
             stats = wide.train_one_epoch(
                 solver.model,
@@ -290,8 +299,8 @@ def run(args):
         checkpoint_stats(solver, epoch + 1, skips)
         # Keep validation from advancing the next training batch's random state.
         state = wide.capture_rank_rng(solver)
-        level = measure(solver, selector, True)
-        full = with_prior(solver, selector, weight)
+        level = measure(solver, selector, True, admission_weight)
+        full = with_prior(solver, selector, weight, admission_weight)
         restore_rng(solver, state, rank)
         improved = update_best(best, {k: v['coco_eval_bbox'] for k, v in full.items()})
         record = dict(
@@ -346,6 +355,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ('config', 'checkpoint', 'initialization', 'output'):
         parser.add_argument('--' + field, type=Path, required=True)
+    parser.add_argument('--w1-admission', action='store_true', help='Use W1 prior for admission and final ranking')
     parser.set_defaults(start=72, arm='L')
     args = parser.parse_args()
     try:
