@@ -140,7 +140,7 @@ class LevelSelection(nn.Module):
 
 
 @contextmanager
-def level_c_selection(model, readout=None, mode='level'):
+def level_c_selection(model, readout=None, mode='level', *, prepare_pool=None):
     """Install on the FP32 640x640 C+Q+wide G5 eval model for the duration of inference."""
     front = model.frontend
     if (
@@ -168,7 +168,8 @@ def level_c_selection(model, readout=None, mode='level'):
         if args[1].shape[1] != 8400 or args[3].shape[-2:] != (80, 80):
             raise ValueError('Level boundaries require a 640-square input')
         pool = output['pool']
-        selected = policy(pool)
+        # Temporary scores may affect competition only. Gather every decoder input from the original pool.
+        selected = policy(pool if prepare_pool is None else prepare_pool(pool, raw))
         evidence = _take(raw, selected).reshape_as(pool['selected_boundary_evidence'])
         raw = None
         return dict(
