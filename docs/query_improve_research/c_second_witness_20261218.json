@@ -1,0 +1,38 @@
+{
+  "any": {
+    "slots": 2175,
+    "images": 447,
+    "lost_0.5": 32,
+    "lost_small_0.5": 18,
+    "initial_gain_0.5": 4,
+    "initial_loss_0.5": 24,
+    "lost_0.75": 44,
+    "lost_small_0.75": 29,
+    "initial_gain_0.75": 1,
+    "initial_loss_0.75": 40
+  },
+  "cross": {
+    "slots": 352,
+    "images": 171,
+    "lost_0.5": 6,
+    "lost_small_0.5": 3,
+    "initial_gain_0.5": 0,
+    "initial_loss_0.5": 3,
+    "lost_0.75": 10,
+    "lost_small_0.75": 5,
+    "initial_gain_0.75": 0,
+    "initial_loss_0.75": 3
+  },
+  "same": {
+    "slots": 1988,
+    "images": 437,
+    "lost_0.5": 27,
+    "lost_small_0.5": 16,
+    "initial_gain_0.5": 3,
+    "initial_loss_0.5": 22,
+    "lost_0.75": 38,
+    "lost_small_0.75": 27,
+    "initial_gain_0.75": 1,
+    "initial_loss_0.75": 39
+  }
+}
