@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import train_g5_wide_evidence_full120 as wide
 from tools.c_level_selection import LevelSelection, _take
+from tools.c_claim_rank import claim_rank, load_claim_rank
 from tools.c_level_query_prior import admission_pool, load_query_prior, query_prior
 from src.misc import dist_utils
 
@@ -169,11 +170,13 @@ def checkpoint_stats(solver, completed, skips):
         raise ValueError('Missing first-layer final-localization gradient')
 
 
-def with_prior(solver, selector, weight, admission_weight=None):
+def with_prior(solver, selector, weight, admission_weight=None, extra_rank=False):
     with ExitStack() as stack:
         for model in (dist_utils.de_parallel(solver.model), solver.ema.module):
             stack.enter_context(LevelContext(model, selector, admission_weight))
             stack.enter_context(query_prior(model, weight))
+            if extra_rank:
+                stack.enter_context(claim_rank(model))
         return solver.evaluate_components(solver.last_epoch)
 
 
@@ -208,6 +211,14 @@ def run(args):
         policy.update(method='w1_admission_stage2', selection='w1_25122_then_level_25052',
                       training_prior='admission_only_25122', evaluation_prior='shared_w1_25122',
                       control='W1 admission without final query prior on the same weights')
+    if args.claim_rank:
+        if not args.w1_admission:
+            raise ValueError('The conditional readout was fitted on W1 admission and ranking')
+        policy.update(method='w1_admission_stage2_with_class_competition',
+                      extra_readout='evaluation only, after W1 six-term prior, per class',
+                      claim_weights=load_claim_rank('cpu').tolist(),
+                      control='same W1 selection with and without six-term prior before competition',
+                      checkpoint_selection='full AP after W1 prior and conditional per-class competition')
     wide.POLICY = policy
     solver, rng, skips, reference = restore(args, output, rank)
     solver.provenance.update(
@@ -300,7 +311,8 @@ def run(args):
         # Keep validation from advancing the next training batch's random state.
         state = wide.capture_rank_rng(solver)
         level = measure(solver, selector, True, admission_weight)
-        full = with_prior(solver, selector, weight, admission_weight)
+        base = with_prior(solver, selector, weight, admission_weight)
+        full = with_prior(solver, selector, weight, admission_weight, extra_rank=True) if args.claim_rank else base
         restore_rng(solver, state, rank)
         improved = update_best(best, {k: v['coco_eval_bbox'] for k, v in full.items()})
         record = dict(
@@ -312,6 +324,7 @@ def run(args):
             metrics=full['ema'],
             raw_metrics=full['raw'],
             level_only=level,
+            prior_only={k: v['coco_eval_bbox'] for k, v in base.items()},
             best_ap=dict(best),
             optimizer_updates=solver.successful_updates,
             skipped_updates=skips,
@@ -356,6 +369,7 @@ if __name__ == '__main__':
     for field in ('config', 'checkpoint', 'initialization', 'output'):
         parser.add_argument('--' + field, type=Path, required=True)
     parser.add_argument('--w1-admission', action='store_true', help='Use W1 prior for admission and final ranking')
+    parser.add_argument('--claim-rank', action='store_true', help='Report conditional class competition after W1')
     parser.set_defaults(start=72, arm='L')
     args = parser.parse_args()
     try:
