@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from tools.c_level_selection import level_c_selection, _take
+from tools.c_level_selection import level_c_selection, _take, level_limits
 
 
 def load_query_prior(device, *, source='E86'):
@@ -21,15 +21,16 @@ def query_features(pool):
     """Read the six features in the order supplied by selected_local."""
     ids = pool['selected_local']
     anchors = pool['ids'].gather(1, ids)
+    p4, p5 = level_limits(pool)
     top = _take(pool['base_logits'], ids).topk(2, dim=2).values
     size = _take(pool['boxes'], ids)[:, :, 2:]
     return torch.cat(
         [
             top[:, :, :1],
             top[:, :, :1] - top[:, :, 1:],
-            (size * 640).clamp_min(0.01).log(),
-            (anchors >= 6400)[..., None],
-            (anchors >= 8000)[..., None],
+            (size * pool.get('image_size', 640)).clamp_min(0.01).log(),
+            (anchors >= p4)[..., None],
+            (anchors >= p5)[..., None],
         ],
         dim=2,
     )

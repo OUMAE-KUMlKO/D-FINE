@@ -120,6 +120,8 @@ def validate_optimizer(model, optimizer):
         for parameter in group['params']:
             name = named[id(parameter)]
             expected = 1.25e-5 if name.startswith('backbone.') else 2.5e-4
+            if name.startswith('frontend.projection.') and group.get('c_projection'):
+                expected=5e-5
             if group.get('initial_lr', group['lr']) != expected:
                 raise ValueError(f'Unexpected native learning rate for {name}')
 

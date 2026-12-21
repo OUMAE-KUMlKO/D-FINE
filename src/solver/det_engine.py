@@ -96,7 +96,10 @@ def train_one_epoch(
 
             if max_norm > 0:
                 scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
+                if kwargs.get('grad_clip_fn') is not None:
+                    kwargs['grad_clip_fn'](optimizer,max_norm)
+                else:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
 
             if log_optimizer_updates:
                 scale_before_step = scaler.get_scale()
@@ -118,7 +121,10 @@ def train_one_epoch(
             loss.backward()
 
             if max_norm > 0:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
+                if kwargs.get('grad_clip_fn') is not None:
+                    kwargs['grad_clip_fn'](optimizer,max_norm)
+                else:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
 
             optimizer.step()
             if log_optimizer_updates:

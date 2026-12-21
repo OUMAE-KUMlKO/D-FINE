@@ -11,6 +11,12 @@ from torch.nn import functional as F
 from tools.c_static_selection import _take, _overlap
 
 
+def level_limits(pool):
+    size = pool.get('image_size', 640)
+    p3 = (size // 8) ** 2
+    return p3, p3 + (size // 16) ** 2
+
+
 class LevelSelection(nn.Module):
     def __init__(self, mode, weight=None, bias=None):
         super().__init__()
@@ -52,7 +58,7 @@ class LevelSelection(nn.Module):
                 base[:, :n, None],
                 prob[:, :n, None],
                 top[:, :, :1] - top[:, :, 1:],
-                (boxes[:, :n, 2:] * 640).clamp_min(0.01).log(),
+                (boxes[:, :n, 2:] * pool.get('image_size', 640)).clamp_min(0.01).log(),
                 rank[..., None] / n,
             ],
             2,
@@ -113,7 +119,8 @@ class LevelSelection(nn.Module):
         boss = owner[:, :n]
         eligible = covered[:, :n] > 0
         ids = pool['ids'].gather(1, old)
-        layer = (ids >= 6400).long() + (ids >= 8000).long()
+        p4, p5 = level_limits(pool)
+        layer = (ids >= p4).long() + (ids >= p5).long()
         group = layer.gather(1, boss)
         cross = layer != group
         if self.mode == 'discount':

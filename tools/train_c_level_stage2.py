@@ -49,14 +49,15 @@ class LevelContext:
 
     def choose(self, module, args, out):
         pool = out['pool']
-        if args[1].shape[1] != 8400 or args[3].shape[-2:] != (80, 80):
-            raise RuntimeError('Expected 640 input')
+        h, w = args[3].shape[-2:]
+        if h != w or h % 4 or args[1].shape[1] != h*h + (h//2)**2 + (h//4)**2:
+            raise RuntimeError('Expected aligned stride 8/16/32 feature maps')
         with torch.no_grad(), torch.autocast('cuda', enabled=False):
             p = {
                 k: pool[k].detach().float()
                 for k in ('boxes', 'base_logits', 'logits', 'selected_boundary_evidence')
             }
-            p.update(ids=pool['ids'], selected_local=pool['selected_local'])
+            p.update(ids=pool['ids'], selected_local=pool['selected_local'], image_size=h*8)
             if self.admission_weight is not None:
                 p = admission_pool(p, self.raw.detach().float(), self.admission_weight)
             selected = self.selector(p)
